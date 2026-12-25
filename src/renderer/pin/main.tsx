@@ -1,15 +1,13 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-
-function PinApp(): React.JSX.Element {
-  return <div data-floatpad-pin-stub="">Pin</div>
-}
+import { PinCardApp } from './PinCardApp'
+import './pin.css'
 
 const rootEl = document.getElementById('root')
 if (rootEl) {
   createRoot(rootEl).render(
     <StrictMode>
-      <PinApp />
+      <PinCardApp />
     </StrictMode>
   )
 }
