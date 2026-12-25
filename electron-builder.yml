@@ -1,5 +1,6 @@
 appId: com.floatpad.desktop
 productName: FloatPad
+electronDist: node_modules/electron/dist
 directories:
   output: release
   buildResources: resources

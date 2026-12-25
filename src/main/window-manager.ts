@@ -1,0 +1,771 @@
+import { BrowserWindow, Menu, screen, shell } from 'electron'
+import { randomUUID } from 'node:crypto'
+import * as path from 'node:path'
+import { IPC_CHANNELS } from '@shared/ipc-channels'
+import type {
+  GlassMaterial,
+  OpenPinCardInput,
+  PinCardPayload,
+  PinCardUpdatePatch,
+  StateSyncPayload,
+  ToastPayload
+} from '@shared/types'
+import type { FloatPadStorage } from './storage'
+
+const BALL_SIZE = 76
+const BALL_DOCK_THRESHOLD = 16
+const BALL_PEEK_VISIBLE = 28
+const BLUR_COLLAPSE_DELAY_MS = 160
+const BOUNDS_SAVE_DEBOUNCE_MS = 400
+
+interface PinEntry {
+  win: BrowserWindow
+  payload: PinCardPayload
+}
+
+export interface WindowManagerCallbacks {
+  onQuickCreateNote: () => Promise<void>
+  onCaptureClipboardImage: () => Promise<void>
+  onQuitApp: () => void
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value))
+}
+
+function applyGlassMaterial(win: BrowserWindow, material: GlassMaterial): void {
+  if (process.platform !== 'win32') return
+  const candidate = win as BrowserWindow & {
+    setBackgroundMaterial?: (m: 'auto' | 'none' | 'mica' | 'acrylic' | 'tabbed') => void
+  }
+  if (typeof candidate.setBackgroundMaterial !== 'function') return
+  try {
+    candidate.setBackgroundMaterial(material)
+  } catch {
+    // Windows 10 or unsupported GPU/DWM compositors safely fall back to translucent tint.
+  }
+}
+
+function attachSafeNavigationGuards(win: BrowserWindow): void {
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      void shell.openExternal(url)
+    }
+    return { action: 'deny' }
+  })
+}
+
+export class WindowManager {
+  private readonly storage: FloatPadStorage
+  private readonly callbacks: WindowManagerCallbacks
+  private readonly preloadPath: string
+  private readonly rendererDir: string
+
+  private mainWindow: BrowserWindow | null = null
+  private ballWindow: BrowserWindow | null = null
+  private readonly pinCards = new Map<string, PinEntry>()
+
+  private isQuitting = false
+  private modalLockCount = 0
+  private blurTimer: NodeJS.Timeout | null = null
+  private mainBoundsTimer: NodeJS.Timeout | null = null
+  private ballPosTimer: NodeJS.Timeout | null = null
+
+  private dockEdge: 'left' | 'right' | null = null
+  private ballHovered = false
+  private lastBallAnchorY: number | null = null
+
+  constructor(
+    storage: FloatPadStorage,
+    callbacks: WindowManagerCallbacks,
+    preloadPath: string,
+    rendererDir: string
+  ) {
+    this.storage = storage
+    this.callbacks = callbacks
+    this.preloadPath = preloadPath
+    this.rendererDir = rendererDir
+  }
+
+  private getRendererUrl(htmlName: string, query?: Record<string, string>): string | null {
+    const devBase = process.env.ELECTRON_RENDERER_URL
+    if (!devBase) return null
+    const url = new URL(htmlName, devBase.endsWith('/') ? devBase : `${devBase}/`)
+    if (query) {
+      for (const [k, v] of Object.entries(query)) {
+        url.searchParams.set(k, v)
+      }
+    }
+    return url.toString()
+  }
+
+  private loadRendererEntry(
+    win: BrowserWindow,
+    htmlName: string,
+    query?: Record<string, string>
+  ): void {
+    const devUrl = this.getRendererUrl(htmlName, query)
+    if (devUrl) {
+      void win.loadURL(devUrl)
+    } else {
+      void win.loadFile(path.join(this.rendererDir, htmlName), query ? { query } : undefined)
+    }
+  }
+
+  setQuitting(quitting: boolean): void {
+    this.isQuitting = quitting
+    if (quitting) {
+      this.clearTimers()
+    }
+  }
+
+  private clearTimers(): void {
+    if (this.blurTimer) {
+      clearTimeout(this.blurTimer)
+      this.blurTimer = null
+    }
+    if (this.mainBoundsTimer) {
+      clearTimeout(this.mainBoundsTimer)
+      this.mainBoundsTimer = null
+    }
+    if (this.ballPosTimer) {
+      clearTimeout(this.ballPosTimer)
+      this.ballPosTimer = null
+    }
+  }
+
+  getMainWindow(): BrowserWindow | null {
+    return this.mainWindow && !this.mainWindow.isDestroyed() ? this.mainWindow : null
+  }
+
+  getBallWindow(): BrowserWindow | null {
+    return this.ballWindow && !this.ballWindow.isDestroyed() ? this.ballWindow : null
+  }
+
+  getActiveThemeGlassMaterial(): GlassMaterial {
+    const settings = this.storage.getSettings()
+    const theme = this.storage.getThemeById(settings.activeThemeId)
+    return theme?.glassMaterial ?? 'acrylic'
+  }
+
+  syncGlassMaterialFromActiveTheme(): void {
+    const win = this.getMainWindow()
+    if (!win) return
+    applyGlassMaterial(win, this.getActiveThemeGlassMaterial())
+  }
+
+  /**
+   * Prevents blur-auto-collapse while native open/save dialogs are active.
+   */
+  async withModalDialog<T>(fn: () => Promise<T>): Promise<T> {
+    this.modalLockCount++
+    if (this.blurTimer) {
+      clearTimeout(this.blurTimer)
+      this.blurTimer = null
+    }
+    try {
+      return await fn()
+    } finally {
+      this.modalLockCount = Math.max(0, this.modalLockCount - 1)
+    }
+  }
+
+  // -------------------- Main Window --------------------
+
+  createMainWindow(): BrowserWindow {
+    const existing = this.getMainWindow()
+    if (existing) return existing
+
+    const settings = this.storage.getSettings()
+    const bounds = this.clampMainBounds(settings.mainBounds)
+
+    const win = new BrowserWindow({
+      ...bounds,
+      minWidth: 420,
+      minHeight: 360,
+      frame: false,
+      transparent: false,
+      backgroundColor: '#00000000',
+      show: false,
+      alwaysOnTop: settings.pinned,
+      icon: this.storage.paths.iconPath,
+      webPreferences: {
+        preload: this.preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false
+      }
+    })
+
+    applyGlassMaterial(win, this.getActiveThemeGlassMaterial())
+    attachSafeNavigationGuards(win)
+
+    win.once('ready-to-show', () => {
+      if (!win.isDestroyed()) {
+        win.show()
+      }
+    })
+
+    win.on('resize', () => this.scheduleSaveMainBounds())
+    win.on('move', () => this.scheduleSaveMainBounds())
+
+    win.on('blur', () => {
+      this.scheduleSmartBlurCollapse()
+    })
+
+    win.on('focus', () => {
+      if (this.blurTimer) {
+        clearTimeout(this.blurTimer)
+        this.blurTimer = null
+      }
+    })
+
+    win.on('close', (event) => {
+      if (!this.isQuitting) {
+        event.preventDefault()
+        this.collapseToBall()
+      }
+    })
+
+    win.on('closed', () => {
+      this.mainWindow = null
+    })
+
+    this.mainWindow = win
+    this.loadRendererEntry(win, 'index.html')
+    return win
+  }
+
+  private clampMainBounds(bounds: { x?: number; y?: number; width: number; height: number }): {
+    x?: number
+    y?: number
+    width: number
+    height: number
+  } {
+    const primary = screen.getPrimaryDisplay().workArea
+    const width = clamp(bounds.width || 780, 420, Math.max(420, primary.width))
+    const height = clamp(bounds.height || 620, 360, Math.max(360, primary.height))
+
+    if (typeof bounds.x === 'number' && typeof bounds.y === 'number') {
+      const targetDisplay = screen.getDisplayMatching({
+        x: bounds.x,
+        y: bounds.y,
+        width,
+        height
+      })
+      const area = targetDisplay.workArea
+      const x = clamp(bounds.x, area.x - width + 120, area.x + area.width - 120)
+      const y = clamp(bounds.y, area.y, area.y + area.height - 80)
+      return { x, y, width, height }
+    }
+
+    return { width, height }
+  }
+
+  private scheduleSaveMainBounds(): void {
+    if (this.mainBoundsTimer) clearTimeout(this.mainBoundsTimer)
+    this.mainBoundsTimer = setTimeout(() => {
+      this.mainBoundsTimer = null
+      const win = this.getMainWindow()
+      if (!win || win.isMinimized() || win.isMaximized()) return
+      const b = win.getBounds()
+      void this.storage.updateSettings({
+        mainBounds: { x: b.x, y: b.y, width: b.width, height: b.height }
+      })
+    }, BOUNDS_SAVE_DEBOUNCE_MS)
+  }
+
+  private scheduleSmartBlurCollapse(): void {
+    if (this.blurTimer) clearTimeout(this.blurTimer)
+    this.blurTimer = setTimeout(() => {
+      this.blurTimer = null
+      if (this.isQuitting) return
+      if (this.modalLockCount > 0) return
+      if (this.storage.getSettings().pinned) return
+      if (BrowserWindow.getFocusedWindow() !== null) return
+      const win = this.getMainWindow()
+      if (!win || !win.isVisible()) return
+      this.collapseToBall()
+    }, BLUR_COLLAPSE_DELAY_MS)
+  }
+
+  async togglePinned(): Promise<boolean> {
+    const current = this.storage.getSettings().pinned
+    const next = !current
+    const updated = await this.storage.updateSettings({ pinned: next })
+    const win = this.getMainWindow()
+    if (win) {
+      win.setAlwaysOnTop(next)
+    }
+    this.broadcastStateSync({ settings: updated, reason: 'toggle-pinned' })
+    return next
+  }
+
+  syncPinnedFromSettings(pinned: boolean): void {
+    const win = this.getMainWindow()
+    if (win) {
+      win.setAlwaysOnTop(pinned)
+    }
+  }
+
+  minimizeMainWindow(): void {
+    this.getMainWindow()?.minimize()
+  }
+
+  toggleMaximizeMainWindow(): void {
+    const win = this.getMainWindow()
+    if (!win) return
+    if (win.isMaximized()) {
+      win.unmaximize()
+    } else {
+      win.maximize()
+    }
+  }
+
+  hideMainWindow(): void {
+    this.getMainWindow()?.hide()
+  }
+
+  resetWindowPositions(): void {
+    const area = screen.getPrimaryDisplay().workArea
+    const width = 780
+    const height = 620
+    const x = Math.round(area.x + (area.width - width) / 2)
+    const y = Math.round(area.y + (area.height - height) / 2)
+
+    const main = this.getMainWindow()
+    if (main) {
+      if (main.isMaximized()) main.unmaximize()
+      main.setBounds({ x, y, width, height })
+      main.show()
+      main.focus()
+    }
+
+    this.dockEdge = null
+    this.ballHovered = false
+    const ballX = Math.round(area.x + area.width - BALL_SIZE - 24)
+    const ballY = Math.round(area.y + area.height - BALL_SIZE - 72)
+    this.lastBallAnchorY = ballY
+
+    const ball = this.getBallWindow()
+    if (ball) {
+      ball.setPosition(ballX, ballY)
+    }
+
+    void this.storage
+      .updateSettings({
+        mainBounds: { x, y, width, height },
+        ballPosition: { x: ballX, y: ballY }
+      })
+      .then((settings) => {
+        this.broadcastStateSync({ settings, reason: 'reset-bounds' })
+      })
+  }
+
+  // -------------------- Floating Ball --------------------
+
+  private computeInitialBallPosition(): { x: number; y: number } {
+    const settings = this.storage.getSettings()
+    const saved = settings.ballPosition
+    if (saved) {
+      const display = screen.getDisplayNearestPoint(saved)
+      const area = display.workArea
+      const y = clamp(saved.y, area.y, area.y + area.height - BALL_SIZE)
+      const leftDist = saved.x - area.x
+      const rightDist = area.x + area.width - (saved.x + BALL_SIZE)
+      if (leftDist <= BALL_DOCK_THRESHOLD) {
+        this.dockEdge = 'left'
+        this.lastBallAnchorY = y
+        return { x: area.x - (BALL_SIZE - BALL_PEEK_VISIBLE), y }
+      }
+      if (rightDist <= BALL_DOCK_THRESHOLD) {
+        this.dockEdge = 'right'
+        this.lastBallAnchorY = y
+        return { x: area.x + area.width - BALL_PEEK_VISIBLE, y }
+      }
+      this.dockEdge = null
+      this.lastBallAnchorY = y
+      return {
+        x: clamp(saved.x, area.x, area.x + area.width - BALL_SIZE),
+        y
+      }
+    }
+
+    const area = screen.getPrimaryDisplay().workArea
+    const x = Math.round(area.x + area.width - BALL_SIZE - 24)
+    const y = Math.round(area.y + area.height - BALL_SIZE - 72)
+    this.dockEdge = null
+    this.lastBallAnchorY = y
+    return { x, y }
+  }
+
+  private ensureBallWindow(): BrowserWindow {
+    const existing = this.getBallWindow()
+    if (existing) return existing
+
+    const pos = this.computeInitialBallPosition()
+    const win = new BrowserWindow({
+      x: pos.x,
+      y: pos.y,
+      width: BALL_SIZE,
+      height: BALL_SIZE,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      resizable: false,
+      maximizable: false,
+      minimizable: false,
+      hasShadow: false,
+      show: false,
+      backgroundColor: '#00000000',
+      webPreferences: {
+        preload: this.preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false
+      }
+    })
+
+    attachSafeNavigationGuards(win)
+    win.on('closed', () => {
+      this.ballWindow = null
+    })
+
+    this.ballWindow = win
+    this.loadRendererEntry(win, 'ball.html')
+    return win
+  }
+
+  collapseToBall(): void {
+    const main = this.getMainWindow()
+    if (main) {
+      main.hide()
+    }
+    const ball = this.ensureBallWindow()
+    ball.showInactive()
+  }
+
+  expandFromBall(): void {
+    const ball = this.getBallWindow()
+    if (ball) {
+      ball.hide()
+    }
+    const main = this.getMainWindow() ?? this.createMainWindow()
+    if (main.isMinimized()) main.restore()
+    main.show()
+    main.focus()
+  }
+
+  togglePanelAndBall(): void {
+    const main = this.getMainWindow()
+    if (main && main.isVisible() && !main.isMinimized()) {
+      this.collapseToBall()
+    } else {
+      this.expandFromBall()
+    }
+  }
+
+  moveBall(x: number, y: number): void {
+    const ball = this.getBallWindow()
+    if (!ball) return
+
+    const center = { x: Math.round(x + BALL_SIZE / 2), y: Math.round(y + BALL_SIZE / 2) }
+    const area = screen.getDisplayNearestPoint(center).workArea
+    const clampedY = clamp(Math.round(y), area.y, area.y + area.height - BALL_SIZE)
+    this.lastBallAnchorY = clampedY
+
+    let finalX = Math.round(x)
+    const distLeft = finalX - area.x
+    const distRight = area.x + area.width - (finalX + BALL_SIZE)
+
+    if (distLeft <= BALL_DOCK_THRESHOLD) {
+      this.dockEdge = 'left'
+      finalX = this.ballHovered ? area.x : area.x - (BALL_SIZE - BALL_PEEK_VISIBLE)
+    } else if (distRight <= BALL_DOCK_THRESHOLD) {
+      this.dockEdge = 'right'
+      finalX = this.ballHovered
+        ? area.x + area.width - BALL_SIZE
+        : area.x + area.width - BALL_PEEK_VISIBLE
+    } else {
+      this.dockEdge = null
+      finalX = clamp(finalX, area.x, area.x + area.width - BALL_SIZE)
+    }
+
+    ball.setBounds({ x: finalX, y: clampedY, width: BALL_SIZE, height: BALL_SIZE })
+
+    if (this.ballPosTimer) clearTimeout(this.ballPosTimer)
+    this.ballPosTimer = setTimeout(() => {
+      this.ballPosTimer = null
+      void this.storage.updateSettings({
+        ballPosition: { x: finalX, y: clampedY }
+      })
+    }, BOUNDS_SAVE_DEBOUNCE_MS)
+  }
+
+  setBallHover(hovered: boolean): void {
+    this.ballHovered = hovered
+    const ball = this.getBallWindow()
+    if (!ball || this.dockEdge === null) return
+
+    const bounds = ball.getBounds()
+    const y = this.lastBallAnchorY ?? bounds.y
+    const area = screen.getDisplayNearestPoint({
+      x: Math.round(bounds.x + BALL_SIZE / 2),
+      y: Math.round(y + BALL_SIZE / 2)
+    }).workArea
+
+    const targetX =
+      this.dockEdge === 'left'
+        ? hovered
+          ? area.x
+          : area.x - (BALL_SIZE - BALL_PEEK_VISIBLE)
+        : hovered
+          ? area.x + area.width - BALL_SIZE
+          : area.x + area.width - BALL_PEEK_VISIBLE
+
+    ball.setBounds({ x: targetX, y: clamp(y, area.y, area.y + area.height - BALL_SIZE), width: BALL_SIZE, height: BALL_SIZE })
+  }
+
+  showBallContextMenu(): void {
+    const ball = this.getBallWindow()
+    const pinned = this.storage.getSettings().pinned
+
+    const menu = Menu.buildFromTemplate([
+      {
+        label: '展开主面板',
+        click: () => this.expandFromBall()
+      },
+      {
+        label: '新建随记',
+        click: () => {
+          void this.callbacks.onQuickCreateNote()
+        }
+      },
+      {
+        label: '捕获剪贴板图片',
+        click: () => {
+          void this.callbacks.onCaptureClipboardImage()
+        }
+      },
+      { type: 'separator' },
+      {
+        label: '锁定置顶',
+        type: 'checkbox',
+        checked: pinned,
+        click: () => {
+          void this.togglePinned()
+        }
+      },
+      {
+        label: '解除所有副窗鼠标穿透',
+        click: () => this.unlockAllPinCards()
+      },
+      { type: 'separator' },
+      {
+        label: '退出程序',
+        click: () => this.callbacks.onQuitApp()
+      }
+    ])
+
+    menu.popup({ window: ball ?? undefined })
+  }
+
+  // -------------------- Pin Card Pool --------------------
+
+  listPinCards(): PinCardPayload[] {
+    return Array.from(this.pinCards.values()).map((entry) => ({ ...entry.payload }))
+  }
+
+  openPinCard(input: OpenPinCardInput): PinCardPayload {
+    const pinId = randomUUID()
+    const defaultWidth = input.kind === 'image' ? 360 : 320
+    const defaultHeight = input.kind === 'image' ? 280 : 240
+    const width = clamp(Math.round(input.width ?? defaultWidth), 160, 1400)
+    const height = clamp(Math.round(input.height ?? defaultHeight), 120, 1000)
+
+    const payload: PinCardPayload = {
+      pinId,
+      kind: input.kind,
+      title: input.title || (input.kind === 'image' ? '钉图挂看' : '钉选随记'),
+      mediaId: input.mediaId,
+      mediaUrl: input.mediaUrl,
+      markdownContent: input.markdownContent,
+      opacity: clamp(input.opacity ?? 1, 0.2, 1),
+      clickThrough: Boolean(input.clickThrough ?? false),
+      alwaysOnTop: input.alwaysOnTop ?? true,
+      width,
+      height
+    }
+
+    const offset = (this.pinCards.size % 6) * 28
+    const area = screen.getPrimaryDisplay().workArea
+    const x = clamp(area.x + area.width - width - 60 - offset, area.x, area.x + area.width - width)
+    const y = clamp(area.y + 60 + offset, area.y, area.y + area.height - height)
+
+    const win = new BrowserWindow({
+      x,
+      y,
+      width,
+      height,
+      minWidth: 160,
+      minHeight: 100,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      alwaysOnTop: payload.alwaysOnTop,
+      skipTaskbar: true,
+      resizable: true,
+      hasShadow: true,
+      show: false,
+      webPreferences: {
+        preload: this.preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false
+      }
+    })
+
+    attachSafeNavigationGuards(win)
+    win.setOpacity(payload.opacity)
+    if (payload.clickThrough) {
+      win.setIgnoreMouseEvents(true, { forward: true })
+    }
+
+    win.once('ready-to-show', () => {
+      if (!win.isDestroyed()) {
+        win.showInactive()
+      }
+    })
+
+    win.on('closed', () => {
+      this.pinCards.delete(pinId)
+      this.broadcastStateSync({ pinCards: this.listPinCards(), reason: 'pin-closed' })
+    })
+
+    this.pinCards.set(pinId, { win, payload })
+    this.loadRendererEntry(win, 'pin.html', { pinId })
+    this.broadcastStateSync({ pinCards: this.listPinCards(), reason: 'pin-opened' })
+    return { ...payload }
+  }
+
+  getPinCardInit(pinId: string): PinCardPayload | null {
+    const entry = this.pinCards.get(pinId)
+    return entry ? { ...entry.payload } : null
+  }
+
+  updatePinCard(pinId: string, patch: PinCardUpdatePatch): PinCardPayload | null {
+    const entry = this.pinCards.get(pinId)
+    if (!entry || entry.win.isDestroyed()) return null
+
+    const next: PinCardPayload = {
+      ...entry.payload,
+      ...(typeof patch.title === 'string' ? { title: patch.title } : {}),
+      ...(typeof patch.markdownContent === 'string'
+        ? { markdownContent: patch.markdownContent }
+        : {}),
+      ...(typeof patch.opacity === 'number' ? { opacity: clamp(patch.opacity, 0.2, 1) } : {}),
+      ...(typeof patch.clickThrough === 'boolean' ? { clickThrough: patch.clickThrough } : {}),
+      ...(typeof patch.alwaysOnTop === 'boolean' ? { alwaysOnTop: patch.alwaysOnTop } : {}),
+      ...(typeof patch.width === 'number' ? { width: clamp(Math.round(patch.width), 160, 1400) } : {}),
+      ...(typeof patch.height === 'number' ? { height: clamp(Math.round(patch.height), 100, 1000) } : {})
+    }
+
+    entry.payload = next
+    entry.win.setOpacity(next.opacity)
+    entry.win.setAlwaysOnTop(next.alwaysOnTop)
+    entry.win.setIgnoreMouseEvents(next.clickThrough, next.clickThrough ? { forward: true } : undefined)
+
+    if (typeof patch.width === 'number' || typeof patch.height === 'number') {
+      entry.win.setSize(next.width, next.height)
+    }
+
+    entry.win.webContents.send(IPC_CHANNELS.EVENT_PIN_CARD_SYNC, { ...next })
+    this.broadcastStateSync({ pinCards: this.listPinCards(), reason: 'pin-updated' })
+    return { ...next }
+  }
+
+  setPinCardIgnoreMouse(pinId: string, ignore: boolean): void {
+    const entry = this.pinCards.get(pinId)
+    if (!entry || entry.win.isDestroyed()) return
+    entry.win.setIgnoreMouseEvents(ignore, ignore ? { forward: true } : undefined)
+  }
+
+  unlockAllPinCards(): number {
+    let unlocked = 0
+    for (const entry of this.pinCards.values()) {
+      if (entry.win.isDestroyed()) continue
+      if (entry.payload.clickThrough) {
+        entry.payload.clickThrough = false
+        unlocked++
+      }
+      entry.win.setIgnoreMouseEvents(false)
+      entry.win.webContents.send(IPC_CHANNELS.EVENT_PIN_CARD_SYNC, { ...entry.payload })
+    }
+    this.broadcastStateSync({ pinCards: this.listPinCards(), reason: 'pin-unlock-all' })
+    this.broadcastToast({
+      message: unlocked > 0 ? `已解除 ${unlocked} 个副窗的鼠标穿透` : '当前没有处于穿透状态的副窗',
+      level: unlocked > 0 ? 'success' : 'info'
+    })
+    return unlocked
+  }
+
+  closePinCard(pinId: string): void {
+    const entry = this.pinCards.get(pinId)
+    if (!entry) return
+    this.pinCards.delete(pinId)
+    if (!entry.win.isDestroyed()) {
+      entry.win.close()
+    }
+    this.broadcastStateSync({ pinCards: this.listPinCards(), reason: 'pin-closed' })
+  }
+
+  // -------------------- Broadcast Helpers --------------------
+
+  broadcastStateSync(payload: StateSyncPayload): void {
+    const targets: BrowserWindow[] = []
+    const main = this.getMainWindow()
+    const ball = this.getBallWindow()
+    if (main) targets.push(main)
+    if (ball) targets.push(ball)
+    for (const entry of this.pinCards.values()) {
+      if (!entry.win.isDestroyed()) {
+        targets.push(entry.win)
+      }
+    }
+
+    for (const win of targets) {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.EVENT_STATE_SYNC, payload)
+      }
+    }
+  }
+
+  broadcastToast(payload: ToastPayload): void {
+    const targets: BrowserWindow[] = []
+    const main = this.getMainWindow()
+    const ball = this.getBallWindow()
+    if (main) targets.push(main)
+    if (ball) targets.push(ball)
+
+    for (const win of targets) {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.EVENT_TOAST, payload)
+      }
+    }
+  }
+
+  destroyAll(): void {
+    this.clearTimers()
+    for (const entry of this.pinCards.values()) {
+      if (!entry.win.isDestroyed()) {
+        entry.win.destroy()
+      }
+    }
+    this.pinCards.clear()
+    const ball = this.getBallWindow()
+    if (ball) ball.destroy()
+    const main = this.getMainWindow()
+    if (main) main.destroy()
+  }
+}
