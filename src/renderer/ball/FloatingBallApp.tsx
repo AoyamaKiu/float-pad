@@ -62,6 +62,10 @@ export function FloatingBallApp(): React.JSX.Element {
   const [isHovered, setIsHovered] = useState<boolean>(false)
   const [isPressed, setIsPressed] = useState<boolean>(false)
   const [pulseSeq, setPulseSeq] = useState<number>(0)
+  const [arriveRingSeq, setArriveRingSeq] = useState<number>(0)
+  const [showArriveRings, setShowArriveRings] = useState<boolean>(false)
+  const [arriveOrbPhase, setArriveOrbPhase] = useState<'a' | 'b' | null>(null)
+  const [isLaunching, setIsLaunching] = useState<boolean>(false)
   const [avatarFailedUrl, setAvatarFailedUrl] = useState<string>('')
 
   const dragRef = useRef<DragState>({
@@ -75,6 +79,10 @@ export function FloatingBallApp(): React.JSX.Element {
   })
   const dragDepthRef = useRef<number>(0)
   const pulseTimerRef = useRef<number | null>(null)
+  const arriveOrbTimerRef = useRef<number | null>(null)
+  const arriveRingTimerRef = useRef<number | null>(null)
+  const arriveToggleRef = useRef<'a' | 'b'>('b')
+  const launchTimerRef = useRef<number | null>(null)
 
   const triggerPulse = useCallback((): void => {
     setPulseSeq((prev) => prev + 1)
@@ -84,6 +92,58 @@ export function FloatingBallApp(): React.JSX.Element {
     pulseTimerRef.current = window.setTimeout(() => {
       pulseTimerRef.current = null
     }, 900)
+  }, [])
+
+  const triggerArrive = useCallback((): void => {
+    if (launchTimerRef.current !== null) {
+      window.clearTimeout(launchTimerRef.current)
+      launchTimerRef.current = null
+    }
+    setIsLaunching(false)
+
+    const nextPhase: 'a' | 'b' = arriveToggleRef.current === 'a' ? 'b' : 'a'
+    arriveToggleRef.current = nextPhase
+    setArriveOrbPhase(nextPhase)
+    setArriveRingSeq((prev) => prev + 1)
+    setShowArriveRings(true)
+
+    if (arriveOrbTimerRef.current !== null) {
+      window.clearTimeout(arriveOrbTimerRef.current)
+    }
+    arriveOrbTimerRef.current = window.setTimeout(() => {
+      arriveOrbTimerRef.current = null
+      setArriveOrbPhase(null)
+    }, 380)
+
+    if (arriveRingTimerRef.current !== null) {
+      window.clearTimeout(arriveRingTimerRef.current)
+    }
+    arriveRingTimerRef.current = window.setTimeout(() => {
+      arriveRingTimerRef.current = null
+      setShowArriveRings(false)
+    }, 700)
+  }, [])
+
+  const triggerLaunch = useCallback((): void => {
+    if (arriveOrbTimerRef.current !== null) {
+      window.clearTimeout(arriveOrbTimerRef.current)
+      arriveOrbTimerRef.current = null
+    }
+    if (arriveRingTimerRef.current !== null) {
+      window.clearTimeout(arriveRingTimerRef.current)
+      arriveRingTimerRef.current = null
+    }
+    setArriveOrbPhase(null)
+    setShowArriveRings(false)
+    setIsLaunching(true)
+
+    if (launchTimerRef.current !== null) {
+      window.clearTimeout(launchTimerRef.current)
+    }
+    launchTimerRef.current = window.setTimeout(() => {
+      launchTimerRef.current = null
+      setIsLaunching(false)
+    }, 180)
   }, [])
 
   useEffect(() => {
@@ -114,7 +174,11 @@ export function FloatingBallApp(): React.JSX.Element {
       if (payload.media) {
         setMediaCount(payload.media.length)
       }
-      if (shouldPulseForReason(payload.reason)) {
+      if (payload.reason === 'ball-arrive') {
+        triggerArrive()
+      } else if (payload.reason === 'ball-launch') {
+        triggerLaunch()
+      } else if (shouldPulseForReason(payload.reason)) {
         triggerPulse()
       }
     })
@@ -133,8 +197,17 @@ export function FloatingBallApp(): React.JSX.Element {
       if (pulseTimerRef.current !== null) {
         window.clearTimeout(pulseTimerRef.current)
       }
+      if (arriveOrbTimerRef.current !== null) {
+        window.clearTimeout(arriveOrbTimerRef.current)
+      }
+      if (arriveRingTimerRef.current !== null) {
+        window.clearTimeout(arriveRingTimerRef.current)
+      }
+      if (launchTimerRef.current !== null) {
+        window.clearTimeout(launchTimerRef.current)
+      }
     }
-  }, [triggerPulse])
+  }, [triggerArrive, triggerLaunch, triggerPulse])
 
   const activeTheme = useMemo(
     () => resolveActiveTheme(themes, activeThemeId),
@@ -214,6 +287,7 @@ export function FloatingBallApp(): React.JSX.Element {
     setIsPressed(false)
 
     if (allowClick && e.button === 0 && !wasMoved) {
+      triggerLaunch()
       void window.floatpad.expandFromBall()
     }
   }
@@ -237,6 +311,11 @@ export function FloatingBallApp(): React.JSX.Element {
     e.preventDefault()
     e.stopPropagation()
     dragDepthRef.current += 1
+    if (arriveOrbTimerRef.current !== null) {
+      window.clearTimeout(arriveOrbTimerRef.current)
+      arriveOrbTimerRef.current = null
+    }
+    setArriveOrbPhase(null)
     setIsDragOver(true)
   }
 
@@ -311,7 +390,9 @@ export function FloatingBallApp(): React.JSX.Element {
     activeTheme.colorScheme === 'dark' ? 'is-dark' : 'is-light',
     isHovered ? 'is-hovered' : '',
     isPressed ? 'is-pressed' : '',
-    isDragOver ? 'is-drag-over' : ''
+    isDragOver ? 'is-drag-over' : '',
+    arriveOrbPhase === 'a' ? 'is-arriving-a' : arriveOrbPhase === 'b' ? 'is-arriving-b' : '',
+    isLaunching ? 'is-launching' : ''
   ]
     .filter(Boolean)
     .join(' ')
@@ -327,6 +408,17 @@ export function FloatingBallApp(): React.JSX.Element {
       onDragLeave={handleDragLeave}
       onDrop={(e) => void handleDrop(e)}
     >
+      {showArriveRings && arriveRingSeq > 0 && (
+        <>
+          <div key={`arrive-1-${arriveRingSeq}`} className="ball-arrive-ring" aria-hidden="true" />
+          <div
+            key={`arrive-2-${arriveRingSeq}`}
+            className="ball-arrive-ring ball-arrive-ring-2"
+            aria-hidden="true"
+          />
+        </>
+      )}
+
       {pulseSeq > 0 && <div key={pulseSeq} className="ball-ripple" aria-hidden="true" />}
 
       <div
@@ -343,6 +435,7 @@ export function FloatingBallApp(): React.JSX.Element {
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
+            triggerLaunch()
             void window.floatpad.expandFromBall()
           }
         }}

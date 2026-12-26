@@ -59,9 +59,8 @@ const COLOR_SCHEMES: Array<{ value: ColorScheme; label: string }> = [
 ]
 
 const UNFOCUSED_BLUR_OPTIONS: Array<{ value: UnfocusedBlurMode; label: string; desc: string }> = [
-  { value: 'native', label: '原生稳定', desc: '保留 Win11 原生材质，失焦会退回纯色，最稳定（默认）' },
-  { value: 'swca-blur', label: '轻量常驻', desc: '使用 BLURBEHIND 常驻模糊，失焦仍保持磨砂（实验性）' },
-  { value: 'swca-acrylic', label: '亚克力常驻', desc: '使用 ACRYLIC 常驻磨砂，拖拽时自动降级防卡顿（实验性）' }
+  { value: 'native', label: '原生稳定', desc: 'Win11 原生亚克力 / 云母（默认）' },
+  { value: 'swca-blur', label: '失焦常驻', desc: '聚焦、失焦与拖动全程保持实时毛玻璃' }
 ]
 
 interface ColorFieldProps {
@@ -508,7 +507,7 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
               <div className="fp-field-grid fp-unfocused-grid">
                 <div className="fp-field">
                   <div className="fp-field-label">
-                    <span>失焦保持毛玻璃（实验性）</span>
+                    <span>失焦保持毛玻璃</span>
                   </div>
                   <div className="fp-segmented fp-seg-block" role="radiogroup" aria-label="失焦保持毛玻璃模式">
                     {UNFOCUSED_BLUR_OPTIONS.map((opt) => (
@@ -526,7 +525,7 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
                     ))}
                   </div>
                   <div className="fp-field-hint">
-                    Win11 原生材质失焦会退回纯色，开启常驻模糊可在挂看时维持半透磨砂（实验性，切换时可能短暂重建窗口，可随时切回原生稳定）。
+                    Win11 原生材质失焦会退回纯色；选「失焦常驻」可在聚焦、失焦与拖动全程保持实时毛玻璃（切换时短暂重建窗口）。
                   </div>
                 </div>
 
