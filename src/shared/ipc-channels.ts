@@ -41,6 +41,7 @@ export const IPC_CHANNELS = {
   // Settings & Backup
   SETTINGS_GET: 'settings:get',
   SETTINGS_UPDATE: 'settings:update',
+  FONTS_LIST_SYSTEM: 'fonts:list-system',
   BACKUP_EXPORT_ZIP: 'backup:export-zip',
   BACKUP_IMPORT_ZIP: 'backup:import-zip',
   DATA_OPEN_DIR: 'data:open-dir',
@@ -50,8 +51,10 @@ export const IPC_CHANNELS = {
   WINDOW_EXPAND_FROM_BALL: 'window:expand-from-ball',
   WINDOW_TOGGLE_PINNED: 'window:toggle-pinned',
   WINDOW_MOVE_BALL: 'window:move-ball',
+  WINDOW_FINISH_BALL_DRAG: 'window:finish-ball-drag',
   WINDOW_SET_BALL_HOVER: 'window:set-ball-hover',
   WINDOW_SHOW_BALL_MENU: 'window:show-ball-menu',
+  WINDOW_APPLY_SIZE_PRESET: 'window:apply-size-preset',
   WINDOW_MINIMIZE_MAIN: 'window:minimize-main',
   WINDOW_TOGGLE_MAXIMIZE_MAIN: 'window:toggle-maximize-main',
   WINDOW_HIDE_MAIN: 'window:hide-main',

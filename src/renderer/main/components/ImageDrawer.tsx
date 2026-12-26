@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ChevronDown,
   ChevronUp,
@@ -7,6 +8,7 @@ import {
   CornerUpLeft,
   Image as ImageIcon,
   ImagePlus,
+  LayoutTemplate,
   Lock,
   Pin,
   ShieldCheck,
@@ -14,7 +16,8 @@ import {
   Unlock,
   ZoomIn
 } from 'lucide-react'
-import type { MediaItem, ThemeProfile } from '@shared/types'
+import { WINDOW_SIZE_PRESETS } from '@shared/presets'
+import type { MediaItem, ThemeProfile, WindowSizePreset, WindowSizePresetId } from '@shared/types'
 
 export interface ImageDrawerProps {
   open: boolean
@@ -32,13 +35,123 @@ export interface ImageDrawerProps {
   onPinImage: (mediaId: string) => void
   onToggleLock: (mediaId: string) => void
   onDeleteMedia: (mediaId: string, force?: boolean) => Promise<{ deleted: boolean; referencedInNotes: string[] }>
+  onApplyWindowSizePreset: (presetId: WindowSizePresetId) => void
+}
+
+function WindowPresetIcon({ preset }: { preset: WindowSizePreset }): React.JSX.Element {
+  const maxW = 26
+  const maxH = 18
+  const scale = Math.min(maxW / preset.width, maxH / preset.height)
+  const w = Math.max(8, Math.round(preset.width * scale * 10) / 10)
+  const h = Math.max(8, Math.round(preset.height * scale * 10) / 10)
+  const x = (32 - w) / 2
+  const y = (22 - h) / 2
+  const barY = y + 4.2
+
+  return (
+    <svg
+      width="32"
+      height="22"
+      viewBox="0 0 32 22"
+      fill="none"
+      aria-hidden="true"
+    >
+      <rect
+        x={x}
+        y={y}
+        width={w}
+        height={h}
+        rx="2.2"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        fill="currentColor"
+        fillOpacity="0.08"
+      />
+      <line
+        x1={x}
+        y1={barY}
+        x2={x + w}
+        y2={barY}
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeOpacity="0.65"
+      />
+      {preset.id === 'wide' && (
+        <line
+          x1={16}
+          y1={barY + 0.5}
+          x2={16}
+          y2={y + h - 0.5}
+          stroke="currentColor"
+          strokeWidth="1"
+          strokeOpacity="0.48"
+          strokeDasharray="2 1.8"
+        />
+      )}
+    </svg>
+  )
 }
 
 export function ImageDrawer(props: ImageDrawerProps): React.JSX.Element {
   const { open, media, autoCapture, theme } = props
   const stripRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const presetBtnRef = useRef<HTMLButtonElement | null>(null)
+  const presetMenuRef = useRef<HTMLDivElement | null>(null)
   const [confirmDeleteItem, setConfirmDeleteItem] = useState<MediaItem | null>(null)
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false)
+  const [presetMenuPos, setPresetMenuPos] = useState<{ bottom: number; right: number }>({
+    bottom: 42,
+    right: 10
+  })
+
+  useEffect(() => {
+    if (!presetMenuOpen) return
+    const handlePointerDown = (e: MouseEvent): void => {
+      const target = e.target as Node
+      if (
+        presetMenuRef.current &&
+        !presetMenuRef.current.contains(target) &&
+        presetBtnRef.current &&
+        !presetBtnRef.current.contains(target)
+      ) {
+        setPresetMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setPresetMenuOpen(false)
+      }
+    }
+    const handleResize = (): void => {
+      setPresetMenuOpen(false)
+    }
+    window.addEventListener('mousedown', handlePointerDown)
+    window.addEventListener('keydown', handleKeyDown, true)
+    window.addEventListener('resize', handleResize)
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown)
+      window.removeEventListener('keydown', handleKeyDown, true)
+      window.removeEventListener('resize', handleResize)
+    }
+  }, [presetMenuOpen])
+
+  const togglePresetMenu = (): void => {
+    if (presetMenuOpen) {
+      setPresetMenuOpen(false)
+      return
+    }
+    const rect = presetBtnRef.current?.getBoundingClientRect()
+    if (rect) {
+      setPresetMenuPos({
+        bottom: Math.max(8, window.innerHeight - rect.top + 8),
+        right: Math.max(8, window.innerWidth - rect.right)
+      })
+    }
+    setPresetMenuOpen(true)
+  }
 
   const handleStripWheel = (e: React.WheelEvent<HTMLDivElement>): void => {
     const el = stripRef.current
@@ -141,6 +254,20 @@ export function ImageDrawer(props: ImageDrawerProps): React.JSX.Element {
           >
             <Trash2 size={13} />
             <span className="fp-drawer-action-label">清空未锁定</span>
+          </button>
+
+          <div className="fp-drawer-sep" aria-hidden="true" />
+
+          <button
+            ref={presetBtnRef}
+            type="button"
+            className={`fp-drawer-preset-btn ${presetMenuOpen ? 'is-open' : ''}`}
+            aria-haspopup="menu"
+            aria-expanded={presetMenuOpen}
+            title="应用窗口尺寸预设"
+            onClick={togglePresetMenu}
+          >
+            <LayoutTemplate size={13.5} />
           </button>
 
           <input
@@ -304,54 +431,93 @@ export function ImageDrawer(props: ImageDrawerProps): React.JSX.Element {
         )}
       </div>
 
-      {/* Confirm modal when deleting a media item referenced in active notes */}
-      {confirmDeleteItem && (
-        <div
-          className="fp-modal-backdrop"
-          style={{ position: 'fixed' }}
-          onClick={() => setConfirmDeleteItem(null)}
-        >
+      {/* Upward Window Size Preset Popover (portaled out of backdrop-filter clipping) */}
+      {presetMenuOpen &&
+        createPortal(
           <div
-            className="fp-modal-shell is-compact"
-            onClick={(e) => e.stopPropagation()}
+            ref={presetMenuRef}
+            className="fp-size-preset-popover"
+            role="menu"
+            aria-label="应用窗口预设"
+            style={{ bottom: presetMenuPos.bottom, right: presetMenuPos.right }}
           >
-            <div className="fp-modal-header">
-              <div className="fp-modal-title-group">
-                <ShieldCheck size={16} style={{ color: 'var(--fp-warning)' }} />
-                <span>确认删除被引用的图片</span>
+            <div className="fp-menu-section-label">应用窗口预设</div>
+            {WINDOW_SIZE_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                role="menuitem"
+                className="fp-size-preset-item"
+                onClick={() => {
+                  setPresetMenuOpen(false)
+                  props.onApplyWindowSizePreset(preset.id)
+                }}
+              >
+                <span className="fp-size-preset-icon">
+                  <WindowPresetIcon preset={preset} />
+                </span>
+                <span className="fp-size-preset-text">
+                  <span className="fp-size-preset-name">{preset.label}</span>
+                  <span className="fp-size-preset-dim">
+                    {preset.width} × {preset.height}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>,
+          document.body
+        )}
+
+      {/* Confirm modal when deleting a media item referenced in active notes */}
+      {confirmDeleteItem &&
+        createPortal(
+          <div
+            className="fp-modal-backdrop"
+            style={{ position: 'fixed' }}
+            onClick={() => setConfirmDeleteItem(null)}
+          >
+            <div
+              className="fp-modal-shell is-compact"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="fp-modal-header">
+                <div className="fp-modal-title-group">
+                  <ShieldCheck size={16} style={{ color: 'var(--fp-warning)' }} />
+                  <span>确认删除被引用的图片</span>
+                </div>
+              </div>
+              <div className="fp-modal-body" style={{ fontSize: 12.5, lineHeight: 1.6 }}>
+                <div>
+                  图片 <strong>{confirmDeleteItem.label}</strong> 当前正被{' '}
+                  <strong>{confirmDeleteItem.referencedInNotes.length}</strong> 篇便签引用。
+                </div>
+                <div style={{ color: 'var(--fp-text-subtle)' }}>
+                  强制删除后，对应便签中的图片预览将无法加载。确认继续吗？
+                </div>
+              </div>
+              <div className="fp-modal-footer">
+                <span />
+                <div className="fp-modal-footer-group">
+                  <button
+                    type="button"
+                    className="fp-btn is-sm"
+                    onClick={() => setConfirmDeleteItem(null)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="fp-btn is-sm is-danger"
+                    onClick={() => void handleConfirmForceDelete()}
+                  >
+                    仍要删除
+                  </button>
+                </div>
               </div>
             </div>
-            <div className="fp-modal-body" style={{ fontSize: 12.5, lineHeight: 1.6 }}>
-              <div>
-                图片 <strong>{confirmDeleteItem.label}</strong> 当前正被{' '}
-                <strong>{confirmDeleteItem.referencedInNotes.length}</strong> 篇便签引用。
-              </div>
-              <div style={{ color: 'var(--fp-text-subtle)' }}>
-                强制删除后，对应便签中的图片预览将无法加载。确认继续吗？
-              </div>
-            </div>
-            <div className="fp-modal-footer">
-              <span />
-              <div className="fp-modal-footer-group">
-                <button
-                  type="button"
-                  className="fp-btn is-sm"
-                  onClick={() => setConfirmDeleteItem(null)}
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  className="fp-btn is-sm is-danger"
-                  onClick={() => void handleConfirmForceDelete()}
-                >
-                  仍要删除
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </section>
   )
 }

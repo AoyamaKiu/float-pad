@@ -53,18 +53,36 @@
   gap: 8px;
   font-size: 14px;
   font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.fp-modal-title-group > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .fp-modal-tabs {
   flex-shrink: 0;
   display: flex;
+  flex-wrap: nowrap;
   gap: 4px;
   padding: 8px 16px 0;
   border-bottom: 1px solid var(--fp-border);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.fp-modal-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .fp-modal-tab {
   position: relative;
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -76,6 +94,8 @@
   color: var(--fp-text-muted);
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   transition: color 120ms ease, background-color 120ms ease;
 }
@@ -109,6 +129,28 @@
   flex-direction: column;
   gap: 16px;
   user-select: text;
+}
+
+.fp-modal-body.is-flush {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.fp-theme-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.fp-theme-panel.is-hidden-while-peeking {
+  display: none;
+}
+
+.fp-modal-body.is-hidden-while-peeking {
+  display: none;
 }
 
 .fp-modal-footer {
@@ -194,13 +236,16 @@
   border-radius: var(--fp-radius-md);
   border: 1px solid var(--fp-border);
   background: rgba(var(--fp-text-rgb), 0.025);
+  min-width: 0;
 }
 
 .fp-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
 }
 
 .fp-section-title {
@@ -210,10 +255,171 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .fp-section-desc {
   font-size: 11.5px;
+  color: var(--fp-text-subtle);
+  line-height: 1.45;
+}
+
+.fp-snapshot-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.fp-snapshot-select {
+  width: 170px;
+  max-width: 100%;
+  min-width: 120px;
+  height: 26px;
+  padding: 0 8px;
+}
+
+/* Font & Typography Settings */
+.fp-font-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--fp-border);
+  min-width: 0;
+}
+
+.fp-font-group:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.fp-font-group-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fp-font-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fp-font-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--fp-radius-pill);
+  border: 1px solid var(--fp-border-strong);
+  background: var(--fp-glass-bg);
+  color: var(--fp-text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.fp-font-chip:hover {
+  background: var(--fp-glass-bg-hover);
+  color: var(--fp-text);
+}
+
+.fp-font-chip.is-active {
+  background: rgba(var(--fp-accent-rgb), 0.14);
+  border-color: rgba(var(--fp-accent-rgb), 0.45);
+  color: var(--fp-accent);
+  font-weight: 600;
+}
+
+.fp-font-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.fp-font-preview {
+  padding: 7px 10px;
+  border-radius: var(--fp-radius-sm);
+  border: 1px dashed var(--fp-border-strong);
+  background: var(--fp-glass-bg);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--fp-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Format & IDE Extensions */
+.fp-ext-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fp-ext-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--fp-radius-sm);
+  border: 1px solid var(--fp-border);
+  background: var(--fp-glass-bg);
+  min-width: 0;
+}
+
+.fp-ext-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fp-ext-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fp-ext-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fp-text);
+}
+
+.fp-ext-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: var(--fp-radius-pill);
+  background: rgba(var(--fp-accent-rgb), 0.12);
+  color: var(--fp-accent);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.fp-ext-desc {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--fp-text-subtle);
+}
+
+.fp-ext-note {
+  padding: 8px 11px;
+  border-radius: var(--fp-radius-sm);
+  border: 1px dashed var(--fp-border-strong);
+  background: rgba(var(--fp-text-rgb), 0.02);
+  font-size: 11px;
+  line-height: 1.5;
   color: var(--fp-text-subtle);
 }
 
@@ -415,6 +621,10 @@
   border-color: rgba(var(--fp-accent-rgb), 0.55);
 }
 
+.fp-peek-toggle-label-short {
+  display: none;
+}
+
 /* Live Peek Collapsed Top Pill State */
 .fp-modal-backdrop.is-peeking {
   align-items: flex-start;
@@ -488,6 +698,12 @@
 .fp-wp-aspect-seg {
   height: 28px;
   max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fp-wp-aspect-seg::-webkit-scrollbar {
+  display: none;
 }
 
 .fp-wp-aspect-seg .fp-seg-btn {
@@ -777,7 +993,37 @@
 
 @media (max-width: 560px) {
   .fp-modal-backdrop {
+    padding: 10px;
+  }
+
+  .fp-modal-header {
+    padding: 0 10px 0 12px;
+    gap: 8px;
+  }
+
+  .fp-modal-tabs {
+    padding: 6px 10px 0;
+    gap: 2px;
+  }
+
+  .fp-modal-tab {
+    height: 30px;
+    padding: 0 9px;
+    font-size: 12px;
+    gap: 4px;
+  }
+
+  .fp-modal-body {
     padding: 12px;
+    gap: 12px;
+  }
+
+  .fp-modal-footer {
+    padding: 9px 12px;
+  }
+
+  .fp-section {
+    padding: 10px 11px;
   }
 
   .fp-modal-backdrop.is-peeking {
@@ -791,7 +1037,7 @@
 
   .fp-peek-text {
     font-size: 11px;
-    max-width: 165px;
+    max-width: 150px;
   }
 
   .fp-wp-controls-grid {
@@ -825,10 +1071,48 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .fp-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .fp-field-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .fp-font-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fp-asset-grid {
+    grid-template-columns: repeat(auto-fit, minmax(106px, 1fr));
+    gap: 8px;
+  }
+
+  .fp-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fp-setting-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .fp-setting-row > .fp-switch {
+    align-self: flex-start;
+  }
+
   .fp-setting-row.is-wrap-narrow {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
+  }
+
+  .fp-hotkey-btn {
+    width: 100%;
+    min-width: 0;
   }
 
   .fp-seg-setting {
@@ -844,11 +1128,52 @@
   .fp-setting-range-group {
     width: 100%;
   }
+
+  .fp-snapshot-controls {
+    width: 100%;
+  }
+
+  .fp-snapshot-select {
+    flex: 1 1 140px;
+    width: auto;
+  }
+
+  .fp-list-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .fp-list-row-actions {
+    margin-left: auto;
+  }
+
+  .fp-theme-grid {
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    gap: 8px;
+  }
+}
+
+@media (max-width: 400px) {
+  .fp-modal-tab {
+    padding: 0 7px;
+    font-size: 11.5px;
+    gap: 3px;
+  }
+
+  .fp-peek-toggle-label-full {
+    display: none;
+  }
+
+  .fp-peek-toggle-label-short {
+    display: inline;
+  }
 }
 
 /* Toggle Switch */
 .fp-switch {
   position: relative;
+  flex-shrink: 0;
   width: 36px;
   height: 20px;
   border-radius: 999px;
@@ -1081,6 +1406,7 @@
   gap: 16px;
   padding: 8px 0;
   border-bottom: 1px solid var(--fp-border);
+  min-width: 0;
 }
 
 .fp-setting-row:last-child {
@@ -1092,6 +1418,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .fp-setting-label {

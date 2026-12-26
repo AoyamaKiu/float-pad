@@ -140,6 +140,23 @@ select {
   min-height: 0;
 }
 
+/* Cloak-backed spring pop-in (only on inner layers, never scaling .fp-root) */
+.fp-layer-foreground.is-pop-parked,
+.fp-layer-wallpaper.is-pop-parked {
+  transform: scale(0.965) translateY(6px);
+  transform-origin: center center;
+  transition: none;
+  will-change: transform;
+}
+
+.fp-layer-foreground.is-pop-entering,
+.fp-layer-wallpaper.is-pop-entering {
+  transform: scale(1) translateY(0);
+  transform-origin: center center;
+  transition: transform 175ms cubic-bezier(0.2, 1.12, 0.32, 1);
+  will-change: transform;
+}
+
 /* Unified Bottom-Right Quote Avatar + Status Capsule */
 .fp-bottom-right-bar {
   position: absolute;
@@ -1340,6 +1357,119 @@ select {
   }
 }
 
+.fp-drawer-action-btn.is-open {
+  background: var(--fp-glass-bg-active);
+  border-color: var(--fp-border-strong);
+  color: var(--fp-accent);
+}
+
+.fp-drawer-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--fp-border);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.fp-drawer-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--fp-radius-xs);
+  background: transparent;
+  color: var(--fp-text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.fp-drawer-preset-btn:hover {
+  background: var(--fp-glass-bg-hover);
+  border-color: var(--fp-border);
+  color: var(--fp-text);
+}
+
+.fp-drawer-preset-btn.is-open {
+  background: var(--fp-glass-bg-active);
+  border-color: rgba(var(--fp-accent-rgb), 0.38);
+  color: var(--fp-accent);
+}
+
+.fp-size-preset-popover {
+  position: fixed;
+  z-index: 95;
+  width: 196px;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  border-radius: var(--fp-radius-md);
+  background: var(--fp-glass-bg-strong);
+  backdrop-filter: blur(22px) saturate(1.5);
+  border: 1px solid var(--fp-border-strong);
+  box-shadow: var(--fp-shadow-lg), inset 0 1px 0 var(--fp-specular-top);
+  animation: fp-pop-up 140ms var(--fp-ease-out);
+  -webkit-app-region: no-drag;
+}
+
+.fp-size-preset-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 9px;
+  border: none;
+  border-radius: var(--fp-radius-sm);
+  background: transparent;
+  color: var(--fp-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.fp-size-preset-item:hover {
+  background: rgba(var(--fp-accent-rgb), 0.12);
+  color: var(--fp-accent);
+}
+
+.fp-size-preset-item:hover .fp-size-preset-icon {
+  color: var(--fp-accent);
+}
+
+.fp-size-preset-icon {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fp-text-muted);
+  transition: color 120ms ease;
+}
+
+.fp-size-preset-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.fp-size-preset-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.fp-size-preset-dim {
+  font-family: var(--fp-font-mono);
+  font-size: 10.5px;
+  color: var(--fp-text-subtle);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
 @media (max-width: 460px) {
   .fp-bottom-right-bar {
     right: 8px;
@@ -1354,6 +1484,18 @@ select {
 
   .fp-status-hotkey {
     display: none;
+  }
+}
+
+@media (max-width: 400px) {
+  .fp-drawer-empty {
+    gap: 10px;
+    padding: 0 10px;
+  }
+
+  .fp-drawer-empty-sticker {
+    height: 64px;
+    max-width: 68px;
   }
 }
 
@@ -1569,13 +1711,16 @@ select {
   align-items: center;
   justify-content: center;
   gap: 14px;
+  padding: 0 14px;
   color: var(--fp-text-muted);
   font-size: 12px;
 }
 
 .fp-drawer-empty-sticker {
   height: 82px;
+  max-width: 84px;
   width: auto;
+  flex-shrink: 0;
   object-fit: contain;
   filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.12));
   opacity: 0.94;
@@ -1585,6 +1730,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
 }
 
 .fp-drawer-empty-title {
@@ -1710,6 +1856,17 @@ select {
 }
 
 /* Animations */
+@keyframes fp-pop-up {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 @keyframes fp-pop-in {
   from {
     opacity: 0;

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ClipboardCopy, ImagePlus, Loader2 } from 'lucide-react'
 import type { EditorWorkspaceHandle } from '@shared/editor-contract'
 import { countTextStats, stripMarkdownToPlain } from '@shared/text-cleaners'
@@ -12,7 +12,25 @@ import { TrashSettingsModal } from './components/TrashSettingsModal'
 import { ToastHost } from './components/ToastHost'
 import { resolveActiveTheme, useFloatPadStore } from './store'
 
-const ThemeStudioModal = lazy(() => import('./components/ThemeStudioModal'))
+const DEFAULT_SANS_FONT_STACK =
+  "'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', system-ui, -apple-system, sans-serif"
+const DEFAULT_MONO_FONT_STACK =
+  "'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei UI', 'PingFang SC', monospace"
+
+function quoteFontFamily(fontFamily: string): string {
+  const trimmed = fontFamily.trim()
+  if (!trimmed) return ''
+  if (trimmed.includes(',') || trimmed.includes("'") || trimmed.includes('"')) return trimmed
+  if (/[\s0-9]|[^\x20-\x7e]/.test(trimmed)) {
+    return `'${trimmed.replace(/'/g, "\\'")}'`
+  }
+  return trimmed
+}
+
+function buildFontStack(customFamily: string | undefined, fallbackStack: string): string {
+  const quoted = quoteFontFamily(customFamily ?? '')
+  return quoted ? `${quoted}, ${fallbackStack}` : fallbackStack
+}
 
 function hexToRgbChannels(hex: string, fallback: string): string {
   const clean = hex.trim().replace('#', '')
@@ -33,6 +51,8 @@ function hexToRgbChannels(hex: string, fallback: string): string {
 
 export function App(): React.JSX.Element {
   const editorRef = useRef<EditorWorkspaceHandle | null>(null)
+  const wallpaperRef = useRef<HTMLDivElement | null>(null)
+  const foregroundRef = useRef<HTMLDivElement | null>(null)
   const dragDepthRef = useRef(0)
   const [externalDragOver, setExternalDragOver] = useState(false)
 
@@ -46,11 +66,12 @@ export function App(): React.JSX.Element {
   const saveStatus = useFloatPadStore((s) => s.saveStatus)
   const toasts = useFloatPadStore((s) => s.toasts)
   const lightboxMediaId = useFloatPadStore((s) => s.lightboxMediaId)
-  const themeStudioOpen = useFloatPadStore((s) => s.themeStudioOpen)
   const previewThemeDraft = useFloatPadStore((s) => s.previewThemeDraft)
   const settingsModalOpen = useFloatPadStore((s) => s.settingsModalOpen)
   const settingsModalTab = useFloatPadStore((s) => s.settingsModalTab)
   const snapshotsByNoteId = useFloatPadStore((s) => s.snapshotsByNoteId)
+  const systemFonts = useFloatPadStore((s) => s.systemFonts)
+  const systemFontsLoaded = useFloatPadStore((s) => s.systemFontsLoaded)
   const quoteIndex = useFloatPadStore((s) => s.quoteIndex)
   const quoteBubbleVisible = useFloatPadStore((s) => s.quoteBubbleVisible)
 
@@ -64,6 +85,78 @@ export function App(): React.JSX.Element {
       void store.getState().flushNoteSave()
     }
   }, [store])
+
+  // Drive zero-rerender spring pop-in synced with main-process Cloak lifecycle
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.floatpad?.onStateSync) return
+    let cleanupTimer: number | null = null
+
+    const clearCleanupTimer = (): void => {
+      if (cleanupTimer !== null) {
+        window.clearTimeout(cleanupTimer)
+        cleanupTimer = null
+      }
+    }
+
+    const getTargets = (): HTMLDivElement[] => {
+      const list: HTMLDivElement[] = []
+      if (foregroundRef.current) list.push(foregroundRef.current)
+      if (wallpaperRef.current) list.push(wallpaperRef.current)
+      return list
+    }
+
+    const resetPopClasses = (): void => {
+      clearCleanupTimer()
+      for (const el of getTargets()) {
+        el.classList.remove('is-pop-parked', 'is-pop-entering')
+      }
+    }
+
+    const off = window.floatpad.onStateSync((payload) => {
+      if (payload.reason === 'panel-parked') {
+        clearCleanupTimer()
+        for (const el of getTargets()) {
+          el.classList.remove('is-pop-entering')
+          el.classList.add('is-pop-parked')
+        }
+        return
+      }
+
+      if (payload.reason === 'panel-expand') {
+        clearCleanupTimer()
+        const targets = getTargets()
+        let startedTransition = false
+        for (const el of targets) {
+          if (el.classList.contains('is-pop-parked')) {
+            void el.offsetWidth
+            el.classList.remove('is-pop-parked')
+            el.classList.add('is-pop-entering')
+            startedTransition = true
+          } else {
+            el.classList.remove('is-pop-entering')
+          }
+        }
+        if (startedTransition) {
+          cleanupTimer = window.setTimeout(() => {
+            cleanupTimer = null
+            for (const el of getTargets()) {
+              el.classList.remove('is-pop-entering')
+            }
+          }, 220)
+        }
+        return
+      }
+
+      if (payload.reason === 'panel-visible') {
+        resetPopClasses()
+      }
+    })
+
+    return () => {
+      resetPopClasses()
+      off()
+    }
+  }, [])
 
   const activeTheme = useMemo(
     () => resolveActiveTheme({ themes, settings, previewThemeDraft }),
@@ -103,6 +196,16 @@ export function App(): React.JSX.Element {
     [activeNote?.content]
   )
 
+  const resolvedSansFont = useMemo(
+    () => buildFontStack(settings.editorFontFamily, DEFAULT_SANS_FONT_STACK),
+    [settings.editorFontFamily]
+  )
+
+  const resolvedMonoFont = useMemo(
+    () => buildFontStack(settings.monoFontFamily, DEFAULT_MONO_FONT_STACK),
+    [settings.monoFontFamily]
+  )
+
   const rootStyle = useMemo<React.CSSProperties>(() => {
     return {
       ['--fp-accent' as string]: activeTheme.accentColor,
@@ -112,9 +215,11 @@ export function App(): React.JSX.Element {
       ['--fp-text' as string]: activeTheme.textColor,
       ['--fp-text-rgb' as string]: hexToRgbChannels(activeTheme.textColor, '15, 23, 42'),
       ['--fp-tint' as string]: activeTheme.tintColor,
-      ['--fp-tint-opacity' as string]: String(activeTheme.tintOpacity)
+      ['--fp-tint-opacity' as string]: String(activeTheme.tintOpacity),
+      ['--fp-font-sans' as string]: resolvedSansFont,
+      ['--fp-font-mono' as string]: resolvedMonoFont
     }
-  }, [activeTheme])
+  }, [activeTheme, resolvedSansFont, resolvedMonoFont])
 
   // Mirror color scheme and CSS tokens onto documentElement for portals / editor stylesheets
   useEffect(() => {
@@ -128,7 +233,9 @@ export function App(): React.JSX.Element {
     el.style.setProperty('--fp-text-rgb', hexToRgbChannels(activeTheme.textColor, '15, 23, 42'))
     el.style.setProperty('--fp-tint', activeTheme.tintColor)
     el.style.setProperty('--fp-tint-opacity', String(activeTheme.tintOpacity))
-  }, [activeTheme])
+    el.style.setProperty('--fp-font-sans', resolvedSansFont)
+    el.style.setProperty('--fp-font-mono', resolvedMonoFont)
+  }, [activeTheme, resolvedSansFont, resolvedMonoFont])
 
   // Global keyboard shortcuts (Ctrl+T, Ctrl+E, Ctrl+,)
   useEffect(() => {
@@ -297,10 +404,6 @@ export function App(): React.JSX.Element {
     store.getState().pushToast(`已插入图片：${item.label}`, 'success')
   }
 
-  const handleCloseThemeStudio = useCallback(() => {
-    store.getState().setThemeStudioOpen(false)
-  }, [store])
-
   const handlePreviewThemeDraft = useCallback(
     (draft: Parameters<ReturnType<typeof store.getState>['setPreviewThemeDraft']>[0]) => {
       store.getState().setPreviewThemeDraft(draft)
@@ -320,7 +423,7 @@ export function App(): React.JSX.Element {
     >
       {/* Layer 1: Custom Wallpaper */}
       {activeTheme.wallpaperUrl && wallpaperStyles && (
-        <div className="fp-layer-wallpaper" aria-hidden="true">
+        <div ref={wallpaperRef} className="fp-layer-wallpaper" aria-hidden="true">
           {wallpaperStyles.backdropStyle && (
             <img
               className="fp-layer-wallpaper-fill"
@@ -346,7 +449,7 @@ export function App(): React.JSX.Element {
       <div className="fp-layer-veil" aria-hidden="true" />
 
       {/* Layer 3: Crisp Foreground UI */}
-      <div className="fp-layer-foreground">
+      <div ref={foregroundRef} className="fp-layer-foreground">
         {!initialized ? (
           <div className="fp-boot-loading">
             <Loader2 size={16} />
@@ -383,7 +486,6 @@ export function App(): React.JSX.Element {
               onPinActiveNote={handlePinActiveNote}
               onCreateSnapshot={handleCreateSnapshot}
               onClearNoteWithSnapshot={() => void handleClearNoteWithSnapshot()}
-              onOpenThemeStudio={() => store.getState().setThemeStudioOpen(true)}
               onOpenSettings={() => store.getState().openSettingsModal('trash')}
               onToggleWindowPin={() => void store.getState().toggleWindowPinned()}
               onCollapseToBall={() => void store.getState().collapseToBall()}
@@ -397,6 +499,8 @@ export function App(): React.JSX.Element {
                   note={activeNote}
                   viewMode={settings.markdownToolsOpen !== false ? settings.viewMode : 'source'}
                   ideMode={settings.markdownToolsOpen !== false ? settings.ideMode : false}
+                  plainTextMode={settings.markdownToolsOpen === false}
+                  enabledExtensions={settings.enabledExtensions}
                   fontSize={settings.fontSize}
                   wordWrap={settings.wordWrap}
                   colorScheme={activeTheme.colorScheme}
@@ -497,6 +601,7 @@ export function App(): React.JSX.Element {
               onPinImage={(mediaId) => void store.getState().pinImage(mediaId)}
               onToggleLock={(mediaId) => void store.getState().toggleMediaLock(mediaId)}
               onDeleteMedia={(mediaId, force) => store.getState().deleteMedia(mediaId, force)}
+              onApplyWindowSizePreset={(id) => void store.getState().applyWindowSizePreset(id)}
             />
           </>
         )}
@@ -522,37 +627,7 @@ export function App(): React.JSX.Element {
         onToggleLock={(mediaId) => void store.getState().toggleMediaLock(mediaId)}
       />
 
-      {/* Lazy-Loaded Visual Theme Studio Modal */}
-      {themeStudioOpen && (
-        <Suspense
-          fallback={
-            <div className="fp-modal-backdrop">
-              <div className="fp-toast">
-                <Loader2 size={14} />
-                <span>正在加载主题工坊…</span>
-              </div>
-            </div>
-          }
-        >
-          <ThemeStudioModal
-            themes={themes}
-            activeThemeId={settings.activeThemeId}
-            unfocusedBlurMode={settings.unfocusedBlurMode}
-            unfocusedOpacity={settings.unfocusedOpacity}
-            onUpdateSettings={(patch) => store.getState().updateSettings(patch)}
-            onClose={handleCloseThemeStudio}
-            onSelectTheme={(id) => void store.getState().setActiveTheme(id)}
-            onPreviewDraft={handlePreviewThemeDraft}
-            onSaveTheme={(theme, toastMessage) => store.getState().saveTheme(theme, toastMessage)}
-            onDeleteTheme={(id) => store.getState().deleteTheme(id)}
-            onPickAsset={(kind) => store.getState().pickThemeAsset(kind)}
-            onExportTheme={(id) => store.getState().exportThemeJson(id)}
-            onImportTheme={() => store.getState().importThemeJson()}
-          />
-        </Suspense>
-      )}
-
-      {/* Trash, Snapshots & Settings Modal */}
+      {/* Unified Trash, Settings, Appearance & Backup Modal */}
       {settingsModalOpen && (
         <TrashSettingsModal
           tab={settingsModalTab}
@@ -560,9 +635,12 @@ export function App(): React.JSX.Element {
           activeNoteId={activeNote?.id ?? null}
           trash={trash}
           mediaCount={media.length}
-          themeCount={themes.length}
+          themes={themes}
           snapshotsByNoteId={snapshotsByNoteId}
           settings={settings}
+          systemFonts={systemFonts}
+          systemFontsLoaded={systemFontsLoaded}
+          onLoadSystemFonts={() => store.getState().loadSystemFonts()}
           onChangeTab={(nextTab) => store.getState().openSettingsModal(nextTab)}
           onClose={() => store.getState().closeSettingsModal()}
           onRestoreTrash={(id) => store.getState().restoreTrashNote(id)}
@@ -572,6 +650,13 @@ export function App(): React.JSX.Element {
           onCreateSnapshot={(noteId) => store.getState().createSnapshot(noteId)}
           onRestoreSnapshot={(noteId, snapId) => store.getState().restoreSnapshot(noteId, snapId)}
           onUpdateSettings={(patch) => store.getState().updateSettings(patch)}
+          onSelectTheme={(id) => void store.getState().setActiveTheme(id)}
+          onPreviewThemeDraft={handlePreviewThemeDraft}
+          onSaveTheme={(theme, toastMessage) => store.getState().saveTheme(theme, toastMessage)}
+          onDeleteTheme={(id) => store.getState().deleteTheme(id)}
+          onPickThemeAsset={(kind) => store.getState().pickThemeAsset(kind)}
+          onExportTheme={(id) => store.getState().exportThemeJson(id)}
+          onImportTheme={() => store.getState().importThemeJson()}
           onOpenDataDir={() => store.getState().openDataDir()}
           onExportBackup={() => store.getState().exportBackupZip()}
           onImportBackup={() => store.getState().importBackupZip()}

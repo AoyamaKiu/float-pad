@@ -464,6 +464,13 @@
   overflow: auto;
 }
 
+.fp-cm-host[data-editor-mode='plain'] .cm-scroller {
+  font-family: var(--fp-font-sans, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', system-ui, -apple-system, sans-serif);
+  font-variant-ligatures: normal;
+  line-height: 1.72;
+  letter-spacing: 0.01em;
+}
+
 .fp-cm-host .cm-content {
   caret-color: var(--fp-ed-accent);
   padding: 0;
@@ -935,7 +942,7 @@
 }
 
 .fp-preview-body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  font-family: var(--fp-font-sans, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', system-ui, -apple-system, sans-serif);
   line-height: 1.72;
   color: var(--fp-ed-text);
   word-wrap: break-word;

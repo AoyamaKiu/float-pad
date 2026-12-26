@@ -6,6 +6,12 @@ import {
   type CompletionResult
 } from '@codemirror/autocomplete'
 import type { Extension, Text } from '@codemirror/state'
+import {
+  DEFAULT_ENABLED_EXTENSION_IDS,
+  getEnabledLatexCompletions,
+  getEnabledSlashCompletions,
+  type SnippetTemplateSpec
+} from './extensions/registry'
 
 export interface DiagramTemplate {
   id: string
@@ -131,28 +137,28 @@ export const FORMULA_TEMPLATES: FormulaTemplate[] = [
     id: 'block',
     label: '块级公式',
     detail: '$$ ... $$',
-    snippet: '$$\nE = mc^2\n$$',
+    snippet: '$$\n\n$$',
     cursorOffset: 3
   },
   {
     id: 'cases',
     label: '分段函数',
     detail: 'cases 环境',
-    snippet: '$$\nf(x) = \\begin{cases}\n  x^2, & x \\ge 0 \\\\\n  -x, & x < 0\n\\end{cases}\n$$',
-    cursorOffset: 26
+    snippet: '$$\n\\begin{cases}\n  , &  \\\\\n  , & \n\\end{cases}\n$$',
+    cursorOffset: 19
   },
   {
     id: 'matrix',
     label: '矩阵',
     detail: 'bmatrix 环境',
-    snippet: '$$\nA = \\begin{bmatrix}\n  a & b \\\\\n  c & d\n\\end{bmatrix}\n$$',
-    cursorOffset: 25
+    snippet: '$$\n\\begin{bmatrix}\n   &  \\\\\n   & \n\\end{bmatrix}\n$$',
+    cursorOffset: 21
   },
   {
     id: 'aligned',
     label: '对齐公式',
     detail: 'aligned 环境',
-    snippet: '$$\n\\begin{aligned}\n  f(x) &= (x + 1)^2 \\\\\n       &= x^2 + 2x + 1\n\\end{aligned}\n$$',
+    snippet: '$$\n\\begin{aligned}\n   &=  \\\\\n   &= \n\\end{aligned}\n$$',
     cursorOffset: 21
   }
 ]
@@ -203,178 +209,217 @@ export function getFencedCodeBlockInfo(doc: Text, pos: number): FencedBlockInfo 
 
 const LATEX_ALLOWED_CODE_LANGS = new Set(['', 'latex', 'tex', 'math', 'katex'])
 
-const LATEX_COMPLETIONS: Completion[] = [
+export const LATEX_SNIPPET_TEMPLATES: SnippetTemplateSpec[] = [
   // Structures & Operators
-  snippetCompletion('\\frac{#{分子}}{#{分母}}', {
+  {
     label: '\\frac',
     detail: '分式',
     type: 'function',
-    boost: 95
-  }),
-  snippetCompletion('\\dfrac{#{分子}}{#{分母}}', {
+    boost: 95,
+    template: '\\frac{#{}}{#{}}'
+  },
+  {
     label: '\\dfrac',
     detail: '行间大号分式',
     type: 'function',
-    boost: 70
-  }),
-  snippetCompletion('\\int_{#{0}}^{#{1}} #{f(x)}\\,dx', {
+    boost: 70,
+    template: '\\dfrac{#{}}{#{}}'
+  },
+  {
     label: '\\int',
     detail: '定积分',
     type: 'function',
-    boost: 92
-  }),
-  snippetCompletion('\\iint_{#{D}} #{f(x,y)}\\,dx\\,dy', {
+    boost: 92,
+    template: '\\int_{#{}}^{#{}} #{}'
+  },
+  {
     label: '\\iint',
     detail: '二重积分',
     type: 'function',
-    boost: 68
-  }),
-  snippetCompletion('\\sum_{#{i=1}}^{#{n}} ', {
+    boost: 68,
+    template: '\\iint_{#{}} #{}'
+  },
+  {
     label: '\\sum',
     detail: '求和 Σ',
     type: 'function',
-    boost: 91
-  }),
-  snippetCompletion('\\prod_{#{i=1}}^{#{n}} ', {
+    boost: 91,
+    template: '\\sum_{#{}}^{#{}} #{}'
+  },
+  {
     label: '\\prod',
     detail: '求积 Π',
     type: 'function',
-    boost: 76
-  }),
-  snippetCompletion('\\lim_{#{x \\to \\infty}} ', {
+    boost: 76,
+    template: '\\prod_{#{}}^{#{}} #{}'
+  },
+  {
     label: '\\lim',
     detail: '极限',
     type: 'function',
-    boost: 89
-  }),
-  snippetCompletion('\\sqrt{#{x}}', {
+    boost: 89,
+    template: '\\lim_{#{}} #{}'
+  },
+  {
     label: '\\sqrt',
     detail: '平方根',
     type: 'function',
-    boost: 88
-  }),
-  snippetCompletion('\\sqrt[#{n}]{#{x}}', {
+    boost: 88,
+    template: '\\sqrt{#{}}'
+  },
+  {
     label: '\\sqrt[n]',
     detail: 'n 次方根',
     type: 'function',
-    boost: 78
-  }),
-  snippetCompletion('\\overset{#{上}}{#{主}}', {
+    boost: 78,
+    template: '\\sqrt[#{}}]{#{}}'
+  },
+  {
     label: '\\overset',
     detail: '上方标注',
     type: 'function',
-    boost: 62
-  }),
-  snippetCompletion('\\underset{#{下}}{#{主}}', {
+    boost: 62,
+    template: '\\overset{#{}}{#{}}'
+  },
+  {
     label: '\\underset',
     detail: '下方标注',
     type: 'function',
-    boost: 60
-  }),
-  snippetCompletion('\\underbrace{#{表达式}}_{#{说明}}', {
+    boost: 60,
+    template: '\\underset{#{}}{#{}}'
+  },
+  {
     label: '\\underbrace',
     detail: '下括号说明',
     type: 'function',
-    boost: 66
-  }),
-  snippetCompletion('\\overbrace{#{表达式}}^{#{说明}}', {
+    boost: 66,
+    template: '\\underbrace{#{}}_{#{}}'
+  },
+  {
     label: '\\overbrace',
     detail: '上括号说明',
     type: 'function',
-    boost: 60
-  }),
-  snippetCompletion('\\text{#{文本}}', {
+    boost: 60,
+    template: '\\overbrace{#{}}^{#{}}'
+  },
+  {
     label: '\\text',
     detail: '正体文本',
     type: 'function',
-    boost: 85
-  }),
-  snippetCompletion('\\mathbb{#{R}}', {
+    boost: 85,
+    template: '\\text{#{}}'
+  },
+  {
     label: '\\mathbb',
     detail: '黑板粗体 ℝ/ℕ/ℤ',
     type: 'type',
-    boost: 82
-  }),
-  snippetCompletion('\\mathcal{#{L}}', {
+    boost: 82,
+    template: '\\mathbb{#{}}'
+  },
+  {
     label: '\\mathcal',
     detail: '花体字母 ℒ/ℱ',
     type: 'type',
-    boost: 75
-  }),
-  snippetCompletion('\\mathbf{#{x}}', {
+    boost: 75,
+    template: '\\mathcal{#{}}'
+  },
+  {
     label: '\\mathbf',
     detail: '粗体向量/矩阵',
     type: 'type',
-    boost: 72
-  }),
-  snippetCompletion('\\hat{#{x}}', {
+    boost: 72,
+    template: '\\mathbf{#{}}'
+  },
+  {
     label: '\\hat',
     detail: '估计值/帽标 x̂',
     type: 'function',
-    boost: 70
-  }),
-  snippetCompletion('\\tilde{#{x}}', {
+    boost: 70,
+    template: '\\hat{#{}}'
+  },
+  {
     label: '\\tilde',
     detail: '波浪标 x̃',
     type: 'function',
-    boost: 58
-  }),
-  snippetCompletion('\\vec{#{v}}', {
+    boost: 58,
+    template: '\\tilde{#{}}'
+  },
+  {
     label: '\\vec',
     detail: '向量箭头 v⃗',
     type: 'function',
-    boost: 74
-  }),
-  snippetCompletion('\\overline{#{x}}', {
+    boost: 74,
+    template: '\\vec{#{}}'
+  },
+  {
     label: '\\overline',
     detail: '上划线/共轭',
     type: 'function',
-    boost: 69
-  }),
-  snippetCompletion('\\binom{#{n}}{#{k}}', {
+    boost: 69,
+    template: '\\overline{#{}}'
+  },
+  {
     label: '\\binom',
     detail: '组合数 C(n,k)',
     type: 'function',
-    boost: 64
-  }),
+    boost: 64,
+    template: '\\binom{#{}}{#{}}'
+  },
 
   // Environments
-  snippetCompletion('\\begin{cases}\n  #{条件1}, & #{x \\ge 0} \\\\\n  #{条件2}, & #{x < 0}\n\\end{cases}', {
+  {
     label: '\\cases',
     detail: '分段函数环境',
     type: 'keyword',
-    boost: 86
-  }),
-  snippetCompletion('\\begin{aligned}\n  #{a} &= #{b} \\\\\n  &= #{c}\n\\end{aligned}', {
+    boost: 86,
+    template: '\\begin{cases}\n  #{}, & #{} \\\\\n  #{}, & #{}\n\\end{cases}'
+  },
+  {
     label: '\\aligned',
     detail: '多行对齐环境',
     type: 'keyword',
-    boost: 84
-  }),
-  snippetCompletion('\\begin{bmatrix}\n  #{a} & #{b} \\\\\n  #{c} & #{d}\n\\end{bmatrix}', {
+    boost: 84,
+    template: '\\begin{aligned}\n  #{} &= #{} \\\\\n  &= #{}\n\\end{aligned}'
+  },
+  {
     label: '\\bmatrix',
     detail: '方括号矩阵 [ ]',
     type: 'keyword',
-    boost: 83
-  }),
-  snippetCompletion('\\begin{pmatrix}\n  #{a} & #{b} \\\\\n  #{c} & #{d}\n\\end{pmatrix}', {
+    boost: 83,
+    template: '\\begin{bmatrix}\n  #{} & #{} \\\\\n  #{} & #{}\n\\end{bmatrix}'
+  },
+  {
     label: '\\pmatrix',
     detail: '圆括号矩阵 ( )',
     type: 'keyword',
-    boost: 80
-  }),
-  snippetCompletion('\\begin{vmatrix}\n  #{a} & #{b} \\\\\n  #{c} & #{d}\n\\end{vmatrix}', {
+    boost: 80,
+    template: '\\begin{pmatrix}\n  #{} & #{} \\\\\n  #{} & #{}\n\\end{pmatrix}'
+  },
+  {
     label: '\\vmatrix',
     detail: '行列式 | |',
     type: 'keyword',
-    boost: 70
-  }),
-  snippetCompletion('\\begin{#{aligned}}\n  #{内容}\n\\end{#{aligned}}', {
+    boost: 70,
+    template: '\\begin{vmatrix}\n  #{} & #{} \\\\\n  #{} & #{}\n\\end{vmatrix}'
+  },
+  {
     label: '\\begin',
     detail: '通用 LaTeX 环境',
     type: 'keyword',
-    boost: 77
-  }),
+    boost: 77,
+    template: '\\begin{#{}}\n  #{}\n\\end{#{}}'
+  }
+]
+
+const LATEX_COMPLETIONS: Completion[] = [
+  ...LATEX_SNIPPET_TEMPLATES.map((spec) =>
+    snippetCompletion(spec.template, {
+      label: spec.label,
+      detail: spec.detail,
+      type: spec.type,
+      boost: spec.boost
+    })
+  ),
 
   // Greek Letters (lowercase & uppercase)
   { label: '\\alpha', detail: 'α 阿尔法', type: 'variable', boost: 80 },
@@ -425,26 +470,71 @@ const LATEX_COMPLETIONS: Completion[] = [
   { label: '\\cdots', detail: '⋯ 中省略号', type: 'punctuation', boost: 68 }
 ]
 
-export function latexCompletionSource(context: CompletionContext): CompletionResult | null {
-  const match = context.matchBefore(/\\[a-zA-Z]*/)
-  if (!match) return null
+export function createLatexCompletionSource(
+  enabledExtensions: readonly string[] = DEFAULT_ENABLED_EXTENSION_IDS
+): (context: CompletionContext) => CompletionResult | null {
+  const options = [...LATEX_COMPLETIONS, ...getEnabledLatexCompletions(enabledExtensions)]
+  return (context: CompletionContext): CompletionResult | null => {
+    const match = context.matchBefore(/\\[a-zA-Z]*/)
+    if (!match) return null
 
-  const block = getFencedCodeBlockInfo(context.state.doc, context.pos)
-  if (block && !LATEX_ALLOWED_CODE_LANGS.has(block.lang)) {
-    return null
-  }
+    const block = getFencedCodeBlockInfo(context.state.doc, context.pos)
+    if (block && !LATEX_ALLOWED_CODE_LANGS.has(block.lang)) {
+      return null
+    }
 
-  // Trigger automatically once at least one letter follows `\`, or explicitly on Ctrl+Space
-  if (match.to - match.from <= 1 && !context.explicit) {
-    return null
-  }
+    // Trigger automatically once at least one letter follows `\`, or explicitly on Ctrl+Space
+    if (match.to - match.from <= 1 && !context.explicit) {
+      return null
+    }
 
-  return {
-    from: match.from,
-    options: LATEX_COMPLETIONS,
-    validFor: /^\\[a-zA-Z]*$/
+    return {
+      from: match.from,
+      options,
+      validFor: /^\\[a-zA-Z]*$/
+    }
   }
 }
+
+export const latexCompletionSource = createLatexCompletionSource()
+
+export const MATH_SLASH_TEMPLATES: SnippetTemplateSpec[] = [
+  {
+    label: '/math',
+    detail: '块级公式 $$...$$',
+    type: 'function',
+    boost: 95,
+    template: '$$\n#{}\n$$'
+  },
+  {
+    label: '/inline-math',
+    detail: '行内公式 $...$',
+    type: 'function',
+    boost: 84,
+    template: '$#{}$'
+  },
+  {
+    label: '/cases',
+    detail: '分段函数公式块',
+    type: 'function',
+    boost: 72,
+    template: '$$\n\\begin{cases}\n  #{}, & #{} \\\\\n  #{}, & #{}\n\\end{cases}\n$$'
+  },
+  {
+    label: '/aligned',
+    detail: '多行对齐公式块',
+    type: 'function',
+    boost: 71,
+    template: '$$\n\\begin{aligned}\n  #{} &= #{} \\\\\n  &= #{}\n\\end{aligned}\n$$'
+  },
+  {
+    label: '/matrix',
+    detail: '矩阵公式块 [ ]',
+    type: 'function',
+    boost: 70,
+    template: '$$\n\\begin{bmatrix}\n  #{} & #{} \\\\\n  #{} & #{}\n\\end{bmatrix}\n$$'
+  }
+]
 
 const SLASH_COMPLETIONS: Completion[] = [
   // Mermaid Diagram Templates (all 5 + /mermaid alias)
@@ -462,37 +552,15 @@ const SLASH_COMPLETIONS: Completion[] = [
     type: 'class',
     boost: 93
   }),
-  // Math Templates
-  snippetCompletion('$$\n#{公式内容}\n$$', {
-    label: '/math',
-    detail: '块级公式 $$...$$',
-    type: 'function',
-    boost: 95
-  }),
-  snippetCompletion('$#{x}$', {
-    label: '/inline-math',
-    detail: '行内公式 $...$',
-    type: 'function',
-    boost: 84
-  }),
-  snippetCompletion('$$\nf(x) = \\begin{cases}\n  #{条件1}, & #{x \\ge 0} \\\\\n  #{条件2}, & #{x < 0}\n\\end{cases}\n$$', {
-    label: '/cases',
-    detail: '分段函数公式块',
-    type: 'function',
-    boost: 72
-  }),
-  snippetCompletion('$$\n\\begin{aligned}\n  #{a} &= #{b} \\\\\n  &= #{c}\n\\end{aligned}\n$$', {
-    label: '/aligned',
-    detail: '多行对齐公式块',
-    type: 'function',
-    boost: 71
-  }),
-  snippetCompletion('$$\n\\begin{bmatrix}\n  #{a} & #{b} \\\\\n  #{c} & #{d}\n\\end{bmatrix}\n$$', {
-    label: '/matrix',
-    detail: '矩阵公式块 [ ]',
-    type: 'function',
-    boost: 70
-  }),
+  // Math Templates (empty slots)
+  ...MATH_SLASH_TEMPLATES.map((spec) =>
+    snippetCompletion(spec.template, {
+      label: spec.label,
+      detail: spec.detail,
+      type: spec.type,
+      boost: spec.boost
+    })
+  ),
   // Markdown Blocks
   snippetCompletion('```#{ts}\n#{代码}\n```', {
     label: '/code',
@@ -550,26 +618,33 @@ const SLASH_COMPLETIONS: Completion[] = [
   })
 ]
 
-export function slashCompletionSource(context: CompletionContext): CompletionResult | null {
-  const block = getFencedCodeBlockInfo(context.state.doc, context.pos)
-  if (block) return null
+export function createSlashCompletionSource(
+  enabledExtensions: readonly string[] = DEFAULT_ENABLED_EXTENSION_IDS
+): (context: CompletionContext) => CompletionResult | null {
+  const options = [...SLASH_COMPLETIONS, ...getEnabledSlashCompletions(enabledExtensions)]
+  return (context: CompletionContext): CompletionResult | null => {
+    const block = getFencedCodeBlockInfo(context.state.doc, context.pos)
+    if (block) return null
 
-  const match = context.matchBefore(/\/[a-zA-Z0-9_-]*/)
-  if (!match) return null
+    const match = context.matchBefore(/\/[a-zA-Z0-9_-]*/)
+    if (!match) return null
 
-  const line = context.state.doc.lineAt(match.from)
-  const charBefore = match.from > line.from ? line.text[match.from - line.from - 1] : ''
-  // Only trigger at line start or right after whitespace so URLs/paths stay clean
-  if (charBefore !== '' && !/\s/.test(charBefore)) {
-    return null
-  }
+    const line = context.state.doc.lineAt(match.from)
+    const charBefore = match.from > line.from ? line.text[match.from - line.from - 1] : ''
+    // Only trigger at line start or right after whitespace so URLs/paths stay clean
+    if (charBefore !== '' && !/\s/.test(charBefore)) {
+      return null
+    }
 
-  return {
-    from: match.from,
-    options: SLASH_COMPLETIONS,
-    validFor: /^\/[a-zA-Z0-9_-]*$/
+    return {
+      from: match.from,
+      options,
+      validFor: /^\/[a-zA-Z0-9_-]*$/
+    }
   }
 }
+
+export const slashCompletionSource = createSlashCompletionSource()
 
 const MERMAID_COMPLETIONS: Completion[] = [
   // Diagram Declarations
@@ -685,9 +760,15 @@ export function mermaidCompletionSource(context: CompletionContext): CompletionR
   }
 }
 
-export function createIdeAutocompletion(): Extension {
+export function createIdeAutocompletion(
+  enabledExtensions: readonly string[] = DEFAULT_ENABLED_EXTENSION_IDS
+): Extension {
   return autocompletion({
-    override: [latexCompletionSource, slashCompletionSource, mermaidCompletionSource],
+    override: [
+      createLatexCompletionSource(enabledExtensions),
+      createSlashCompletionSource(enabledExtensions),
+      mermaidCompletionSource
+    ],
     activateOnTyping: true,
     icons: false,
     maxRenderedOptions: 14,

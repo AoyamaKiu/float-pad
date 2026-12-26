@@ -12,6 +12,27 @@ export type GlassMaterial = 'acrylic' | 'mica' | 'none'
 
 export type UnfocusedBlurMode = 'native' | 'swca-blur'
 
+export type WindowSizePresetId = 'compact' | 'standard' | 'wide'
+
+export interface WindowSizePreset {
+  id: WindowSizePresetId
+  label: string
+  shortLabel: string
+  width: number
+  height: number
+}
+
+export type EditorExtensionCategory = 'math' | 'format' | 'ide'
+
+export interface EditorExtensionMeta {
+  id: string
+  name: string
+  description: string
+  category: EditorExtensionCategory
+  defaultEnabled: boolean
+  status: 'builtin' | 'planned'
+}
+
 export type WallpaperFit = 'cover' | 'contain' | 'fit-height' | 'fit-width'
 
 export type WallpaperAnchor =
@@ -127,6 +148,9 @@ export interface AppSettings {
   markdownToolsOpen: boolean
   viewMode: EditorViewMode
   fontSize: number
+  editorFontFamily: string
+  monoFontFamily: string
+  enabledExtensions: string[]
   wordWrap: boolean
   imageDrawerOpen: boolean
   autoCaptureClipboardImages: boolean
@@ -306,6 +330,7 @@ export interface FloatPadApi {
   // Settings & Backup
   getSettings(): Promise<AppSettings>
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>
+  listSystemFonts(): Promise<string[]>
   exportBackupZip(): Promise<DialogExportResult>
   importBackupZip(): Promise<ImportBackupResult>
   openDataDir(): Promise<void>
@@ -315,8 +340,10 @@ export interface FloatPadApi {
   expandFromBall(): Promise<void>
   togglePinned(): Promise<boolean>
   moveBall(x: number, y: number): Promise<void>
+  finishBallDrag(x: number, y: number): Promise<void>
   setBallHover(hovered: boolean): Promise<void>
   showBallContextMenu(): Promise<void>
+  applyWindowSizePreset(presetId: WindowSizePresetId): Promise<WindowBounds>
   minimizeMainWindow(): Promise<void>
   toggleMaximizeMainWindow(): Promise<void>
   hideMainWindow(): Promise<void>

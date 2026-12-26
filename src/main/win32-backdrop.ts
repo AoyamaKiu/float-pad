@@ -16,11 +16,35 @@ const BLUR_ACCENT_FLAGS = 0
 const ACRYLIC_ACCENT_FLAGS = 0
 
 const DWMWA_TRANSITIONS_FORCEDISABLED = 3
+const DWMWA_CLOAK = 13
+const DWMWA_CLOAKED = 14
 const DWMWA_WINDOW_CORNER_PREFERENCE = 33
 const DWMWCP_ROUND = 2
 
 const DWMWA_SYSTEMBACKDROP_TYPE = 38
 const DWMSBT_NONE = 1
+
+const SWP_NOSIZE = 0x0001
+const SWP_NOZORDER = 0x0004
+const SWP_NOACTIVATE = 0x0010
+const SWP_NOOWNERZORDER = 0x0200
+const SWP_DEFER_MOVE_FLAGS =
+  (SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER) >>> 0
+
+export interface DwmCallResult {
+  ok: boolean
+  hresult: number
+}
+
+export interface DwmCloakedResult extends DwmCallResult {
+  cloaked: number
+}
+
+export interface DeferWindowMoveEntry {
+  hwndBuf: Buffer
+  xPx: number
+  yPx: number
+}
 
 export type SwcaBackdropMode = 'disabled' | 'blur' | 'acrylic'
 
@@ -38,6 +62,24 @@ interface Win32BackdropBindings {
     valueBuf: Buffer,
     byteLength: number
   ) => number
+  dwmGetWindowAttribute: (
+    hwnd: bigint,
+    attr: number,
+    valueBuf: Buffer,
+    byteLength: number
+  ) => number
+  beginDeferWindowPos: (numWindows: number) => bigint
+  deferWindowPos: (
+    hdwp: bigint,
+    hwnd: bigint,
+    hwndInsertAfter: bigint,
+    x: number,
+    y: number,
+    cx: number,
+    cy: number,
+    flags: number
+  ) => bigint
+  endDeferWindowPos: (hdwp: bigint) => boolean
 }
 
 let bindingsLoaded = false
@@ -118,8 +160,16 @@ function loadWin32Bindings(): Win32BackdropBindings | null {
       'bool __stdcall SetWindowCompositionAttribute(uintptr hwnd, FLOATPAD_WINDOWCOMPOSITIONATTRIBDATA *data)'
     )
     const dwmSetFn = dwmapi.func(
-      'int __stdcall DwmSetWindowAttribute(uintptr hwnd, uint32 dwAttribute, void *pvAttribute, uint32 cbAttribute)'
+      'int32 __stdcall DwmSetWindowAttribute(uintptr hwnd, uint32 dwAttribute, void *pvAttribute, uint32 cbAttribute)'
     )
+    const dwmGetFn = dwmapi.func(
+      'int32 __stdcall DwmGetWindowAttribute(uintptr hwnd, uint32 dwAttribute, void *pvAttribute, uint32 cbAttribute)'
+    )
+    const beginDeferFn = user32.func('uintptr __stdcall BeginDeferWindowPos(int32 nNumWindows)')
+    const deferWindowPosFn = user32.func(
+      'uintptr __stdcall DeferWindowPos(uintptr hWinPosInfo, uintptr hWnd, uintptr hWndInsertAfter, int32 x, int32 y, int32 cx, int32 cy, uint32 uFlags)'
+    )
+    const endDeferFn = user32.func('int32 __stdcall EndDeferWindowPos(uintptr hWinPosInfo)')
     const sizeofAccentPolicy = koffi.sizeof(ACCENT_POLICY)
 
     cachedBindings = {
@@ -139,7 +189,13 @@ function loadWin32Bindings(): Win32BackdropBindings | null {
       },
       setWindowCompositionAttribute: (hwnd, data) => Boolean(swcaFn(hwnd, data)),
       dwmSetWindowAttribute: (hwnd, attr, valueBuf, byteLength) =>
-        Number(dwmSetFn(hwnd, attr, valueBuf, byteLength))
+        Number(dwmSetFn(hwnd, attr, valueBuf, byteLength)) | 0,
+      dwmGetWindowAttribute: (hwnd, attr, valueBuf, byteLength) =>
+        Number(dwmGetFn(hwnd, attr, valueBuf, byteLength)) | 0,
+      beginDeferWindowPos: (numWindows) => BigInt(beginDeferFn(numWindows) ?? 0),
+      deferWindowPos: (hdwp, hwnd, hwndInsertAfter, x, y, cx, cy, flags) =>
+        BigInt(deferWindowPosFn(hdwp, hwnd, hwndInsertAfter, x, y, cx, cy, flags) ?? 0),
+      endDeferWindowPos: (hdwp) => Boolean(endDeferFn(hdwp))
     }
   } catch {
     cachedBindings = null
@@ -153,17 +209,28 @@ function extractHwnd(hwndBuf: Buffer | null | undefined): bigint | null {
   return hwndBuf.length >= 8 ? hwndBuf.readBigUInt64LE(0) : BigInt(hwndBuf.readUInt32LE(0))
 }
 
-function setDwmIntAttribute(hwndBuf: Buffer, attribute: number, value: number): boolean {
+function setDwmIntAttributeWithResult(
+  hwndBuf: Buffer,
+  attribute: number,
+  value: number
+): DwmCallResult {
   const bindings = loadWin32Bindings()
   const hwnd = extractHwnd(hwndBuf)
-  if (!bindings || hwnd === null) return false
+  if (!bindings || hwnd === null) {
+    return { ok: false, hresult: -1 }
+  }
   try {
     const buf = Buffer.alloc(4)
-    buf.writeInt32LE(value, 0)
-    return bindings.dwmSetWindowAttribute(hwnd, attribute, buf, 4) === 0
+    buf.writeInt32LE(value | 0, 0)
+    const hresult = bindings.dwmSetWindowAttribute(hwnd, attribute >>> 0, buf, 4) | 0
+    return { ok: hresult === 0, hresult }
   } catch {
-    return false
+    return { ok: false, hresult: -1 }
   }
+}
+
+function setDwmIntAttribute(hwndBuf: Buffer, attribute: number, value: number): boolean {
+  return setDwmIntAttributeWithResult(hwndBuf, attribute, value).ok
 }
 
 export function isWin32SwcaAvailable(): boolean {
@@ -180,6 +247,89 @@ export function ensureWin11RoundedCorners(hwndBuf: Buffer): boolean {
 
 export function disableWin32WindowTransitions(hwndBuf: Buffer): boolean {
   return setDwmIntAttribute(hwndBuf, DWMWA_TRANSITIONS_FORCEDISABLED, 1)
+}
+
+export function setWin32WindowCloakedWithResult(
+  hwndBuf: Buffer,
+  cloaked: boolean
+): DwmCallResult {
+  return setDwmIntAttributeWithResult(hwndBuf, DWMWA_CLOAK, cloaked ? 1 : 0)
+}
+
+export function setWin32WindowCloaked(hwndBuf: Buffer, cloaked: boolean): boolean {
+  return setWin32WindowCloakedWithResult(hwndBuf, cloaked).ok
+}
+
+export function getWin32WindowCloaked(hwndBuf: Buffer): DwmCloakedResult {
+  const bindings = loadWin32Bindings()
+  const hwnd = extractHwnd(hwndBuf)
+  if (!bindings || hwnd === null) {
+    return { ok: false, hresult: -1, cloaked: 0 }
+  }
+  try {
+    const buf = Buffer.alloc(4)
+    const hresult = bindings.dwmGetWindowAttribute(hwnd, DWMWA_CLOAKED >>> 0, buf, 4) | 0
+    return {
+      ok: hresult === 0,
+      hresult,
+      cloaked: hresult === 0 ? buf.readUInt32LE(0) : 0
+    }
+  } catch {
+    return { ok: false, hresult: -1, cloaked: 0 }
+  }
+}
+
+export function deferMoveWin32Windows(entries: DeferWindowMoveEntry[]): boolean {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return false
+  }
+  const bindings = loadWin32Bindings()
+  if (!bindings) {
+    return false
+  }
+
+  const resolved: Array<{ hwnd: bigint; x: number; y: number }> = []
+  for (const entry of entries) {
+    if (!entry || !Number.isFinite(entry.xPx) || !Number.isFinite(entry.yPx)) {
+      return false
+    }
+    const rx = Math.round(entry.xPx)
+    const ry = Math.round(entry.yPx)
+    if (rx < -2147483648 || rx > 2147483647 || ry < -2147483648 || ry > 2147483647) {
+      return false
+    }
+    const hwnd = extractHwnd(entry.hwndBuf)
+    if (hwnd === null || hwnd === 0n) {
+      return false
+    }
+    resolved.push({ hwnd, x: rx, y: ry })
+  }
+
+  try {
+    let hdwp = bindings.beginDeferWindowPos(resolved.length)
+    if (hdwp === 0n) {
+      return false
+    }
+    for (const item of resolved) {
+      hdwp = bindings.deferWindowPos(
+        hdwp,
+        item.hwnd,
+        0n,
+        item.x,
+        item.y,
+        0,
+        0,
+        SWP_DEFER_MOVE_FLAGS
+      )
+      if (hdwp === 0n) {
+        // Win32 DeferWindowPos frees hWinPosInfo automatically upon returning NULL.
+        return false
+      }
+    }
+    return bindings.endDeferWindowPos(hdwp)
+  } catch {
+    return false
+  }
 }
 
 export function applyWin32SwcaBackdrop(

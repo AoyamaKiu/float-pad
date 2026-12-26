@@ -13,11 +13,12 @@ import type {
   ThemeAssetKind,
   ThemeProfile,
   ToastLevel,
-  TrashedNoteItem
+  TrashedNoteItem,
+  WindowSizePresetId
 } from '@shared/types'
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
-export type SettingsModalTab = 'trash' | 'settings' | 'backup'
+export type SettingsModalTab = 'trash' | 'settings' | 'appearance' | 'backup'
 
 export interface ToastItem {
   id: string
@@ -93,11 +94,12 @@ export interface FloatPadStoreState {
   saveStatus: SaveStatus
   toasts: ToastItem[]
   lightboxMediaId: string | null
-  themeStudioOpen: boolean
   previewThemeDraft: ThemeProfile | null
   settingsModalOpen: boolean
   settingsModalTab: SettingsModalTab
   snapshotsByNoteId: Record<string, NoteSnapshot[]>
+  systemFonts: string[]
+  systemFontsLoaded: boolean
   quoteIndex: number
   quoteBubbleVisible: boolean
 
@@ -112,7 +114,6 @@ export interface FloatPadStoreState {
 
   // Modals & UI
   setLightboxMediaId: (id: string | null) => void
-  setThemeStudioOpen: (open: boolean) => void
   setPreviewThemeDraft: (draft: ThemeProfile | null) => void
   openSettingsModal: (tab?: SettingsModalTab) => void
   closeSettingsModal: () => void
@@ -156,6 +157,8 @@ export interface FloatPadStoreState {
 
   // Settings & Window
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>
+  loadSystemFonts: () => Promise<string[]>
+  applyWindowSizePreset: (presetId: WindowSizePresetId) => Promise<void>
   cycleViewMode: () => Promise<void>
   toggleWindowPinned: () => Promise<void>
   collapseToBall: () => Promise<void>
@@ -203,11 +206,12 @@ export const useFloatPadStore = create<FloatPadStoreState>((set, get) => {
     saveStatus: 'idle',
     toasts: [],
     lightboxMediaId: null,
-    themeStudioOpen: false,
     previewThemeDraft: null,
     settingsModalOpen: false,
     settingsModalTab: 'trash',
     snapshotsByNoteId: {},
+    systemFonts: [],
+    systemFontsLoaded: false,
     quoteIndex: 0,
     quoteBubbleVisible: false,
 
@@ -332,14 +336,6 @@ export const useFloatPadStore = create<FloatPadStoreState>((set, get) => {
       set({ lightboxMediaId: id })
     },
 
-    setThemeStudioOpen(open: boolean): void {
-      const nextDraft = open ? get().previewThemeDraft : null
-      set({ themeStudioOpen: open, previewThemeDraft: nextDraft })
-      if (!open && hasElectronApi()) {
-        void window.floatpad.previewThemeDraft(null)
-      }
-    },
-
     setPreviewThemeDraft(draft: ThemeProfile | null): void {
       set({ previewThemeDraft: draft })
       if (hasElectronApi()) {
@@ -348,15 +344,31 @@ export const useFloatPadStore = create<FloatPadStoreState>((set, get) => {
     },
 
     openSettingsModal(tab: SettingsModalTab = 'trash'): void {
-      set({ settingsModalOpen: true, settingsModalTab: tab })
-      const activeId = get().activeNoteId
-      if (activeId) {
-        void get().loadSnapshots(activeId)
+      const leavingAppearance = tab !== 'appearance' && get().previewThemeDraft !== null
+      set({
+        settingsModalOpen: true,
+        settingsModalTab: tab,
+        ...(leavingAppearance ? { previewThemeDraft: null } : {})
+      })
+      if (leavingAppearance && hasElectronApi()) {
+        void window.floatpad.previewThemeDraft(null)
+      }
+      if (tab === 'trash') {
+        const activeId = get().activeNoteId
+        if (activeId) {
+          void get().loadSnapshots(activeId)
+        }
+      } else if (tab === 'settings') {
+        void get().loadSystemFonts()
       }
     },
 
     closeSettingsModal(): void {
-      set({ settingsModalOpen: false })
+      const hasDraft = get().previewThemeDraft !== null
+      set({ settingsModalOpen: false, previewThemeDraft: null })
+      if (hasDraft && hasElectronApi()) {
+        void window.floatpad.previewThemeDraft(null)
+      }
     },
 
     cycleQuoteBubble(totalQuotes: number): void {
@@ -1016,6 +1028,38 @@ export const useFloatPadStore = create<FloatPadStoreState>((set, get) => {
         set({ settings: { ...DEFAULT_SETTINGS, ...settings } })
       } catch (err) {
         get().pushToast(`保存设置失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      }
+    },
+
+    async loadSystemFonts(): Promise<string[]> {
+      if (get().systemFontsLoaded) return get().systemFonts
+      if (!hasElectronApi()) {
+        set({ systemFonts: [], systemFontsLoaded: true })
+        return []
+      }
+      try {
+        const fonts = await window.floatpad.listSystemFonts()
+        const cleaned = Array.isArray(fonts) ? fonts : []
+        set({ systemFonts: cleaned, systemFontsLoaded: true })
+        return cleaned
+      } catch {
+        set({ systemFontsLoaded: true })
+        return get().systemFonts
+      }
+    },
+
+    async applyWindowSizePreset(presetId: WindowSizePresetId): Promise<void> {
+      if (!hasElectronApi()) {
+        get().pushToast(`预览模式：切换窗口预设「${presetId}」`, 'info')
+        return
+      }
+      try {
+        const bounds = await window.floatpad.applyWindowSizePreset(presetId)
+        set((state) => ({
+          settings: { ...state.settings, mainBounds: bounds }
+        }))
+      } catch (err) {
+        get().pushToast(`调整窗口大小失败：${err instanceof Error ? err.message : String(err)}`, 'error')
       }
     },
 

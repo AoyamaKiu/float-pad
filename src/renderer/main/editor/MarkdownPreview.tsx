@@ -3,6 +3,10 @@ import MarkdownIt from 'markdown-it'
 import { Pin } from 'lucide-react'
 import type { ColorScheme, MediaItem } from '@shared/types'
 import {
+  DEFAULT_ENABLED_EXTENSION_IDS,
+  ensureKatexExtensionsLoaded
+} from './extensions/registry'
+import {
   floatpadMathPlugin,
   hasMathSyntax,
   hasMermaidSyntax,
@@ -13,6 +17,7 @@ export interface MarkdownPreviewProps {
   content: string
   colorScheme: ColorScheme
   fontSize: number
+  enabledExtensions?: string[]
   mediaMap: Record<string, MediaItem>
   onChangeContent: (content: string) => void
   onOpenLightbox: (mediaId: string) => void
@@ -197,6 +202,7 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
       content,
       colorScheme,
       fontSize,
+      enabledExtensions,
       onChangeContent,
       onOpenLightbox,
       onCopyImage,
@@ -210,6 +216,8 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
     const bodyRef = useRef<HTMLDivElement | null>(null)
     const renderGenRef = useRef(0)
     const [selectedPreviewText, setSelectedPreviewText] = useState('')
+    const activeExtensions = enabledExtensions ?? DEFAULT_ENABLED_EXTENSION_IDS
+    const enabledExtensionsKey = activeExtensions.join(',')
 
     const md = useMemo(() => createMarkdownRenderer(), [])
 
@@ -252,27 +260,33 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
       const gen = renderGenRef.current + 1
       renderGenRef.current = gen
 
-      // KaTeX dynamic lazy-load
+      // KaTeX dynamic lazy-load (+ enabled KaTeX extensions like mhchem)
       if (hasMathSyntax(content)) {
         const mathNodes = root.querySelectorAll<HTMLElement>('[data-math-src]')
         if (mathNodes.length > 0) {
-          void loadKatex().then((katexMod) => {
-            if (renderGenRef.current !== gen) return
-            const katex = katexMod.default ?? katexMod
-            mathNodes.forEach((node) => {
-              const raw = node.getAttribute('data-math-src') ?? ''
-              const displayMode = node.getAttribute('data-math-display') === '1'
-              try {
-                node.innerHTML = katex.renderToString(raw, {
-                  displayMode,
-                  throwOnError: false,
-                  trust: false
-                })
-              } catch {
-                node.textContent = raw
-              }
-            })
-          })
+          void (async () => {
+            try {
+              const katexMod = await loadKatex()
+              await ensureKatexExtensionsLoaded(activeExtensions, content)
+              if (renderGenRef.current !== gen) return
+              const katex = katexMod.default ?? katexMod
+              mathNodes.forEach((node) => {
+                const raw = node.getAttribute('data-math-src') ?? ''
+                const displayMode = node.getAttribute('data-math-display') === '1'
+                try {
+                  node.innerHTML = katex.renderToString(raw, {
+                    displayMode,
+                    throwOnError: false,
+                    trust: false
+                  })
+                } catch {
+                  node.textContent = raw
+                }
+              })
+            } catch {
+              // Keep pending raw math text if dynamic load fails.
+            }
+          })()
         }
       }
 
@@ -320,7 +334,8 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
           })
         }
       }
-    }, [renderedHtml, colorScheme, content])
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [renderedHtml, colorScheme, content, enabledExtensionsKey])
 
     // Track text selection inside preview for quick-pin pill
     const handleMouseUp = (): void => {

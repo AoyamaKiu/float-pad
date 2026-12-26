@@ -1,10 +1,12 @@
 /* FloatPad Optical Frosted Glass Design Tokens */
 
 :root {
-  --fp-font-sans: 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI',
+  --fp-font-sans-default: 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI',
     'Hiragino Sans GB', system-ui, -apple-system, sans-serif;
-  --fp-font-mono: 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas',
+  --fp-font-mono-default: 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas',
     'Microsoft YaHei UI', 'PingFang SC', monospace;
+  --fp-font-sans: var(--fp-font-sans-default);
+  --fp-font-mono: var(--fp-font-mono-default);
 
   --fp-radius-xs: 6px;
   --fp-radius-sm: 8px;

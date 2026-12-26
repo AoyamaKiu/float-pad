@@ -3,6 +3,43 @@ import MarkdownIt from 'markdown-it'
 import { Check, Copy, Lock, MousePointerClick, Pin, PinOff, X } from 'lucide-react'
 import { BUILTIN_THEMES, DEFAULT_THEME_ID } from '@shared/presets'
 import type { PinCardPayload, StateSyncPayload, ThemeProfile } from '@shared/types'
+import {
+  DEFAULT_ENABLED_EXTENSION_IDS,
+  ensureKatexExtensionsLoaded
+} from '../main/editor/extensions/registry'
+
+const DEFAULT_SANS_FALLBACK =
+  "'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', system-ui, -apple-system, sans-serif"
+const DEFAULT_MONO_FALLBACK =
+  "'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei UI', 'PingFang SC', monospace"
+
+const GENERIC_FONT_KEYWORDS = new Set([
+  'serif',
+  'sans-serif',
+  'monospace',
+  'cursive',
+  'fantasy',
+  'system-ui',
+  'ui-sans-serif',
+  'ui-monospace',
+  'inherit'
+])
+
+function quoteFontFamily(fontFamily: string): string {
+  const trimmed = fontFamily.trim()
+  if (!trimmed) return ''
+  if (GENERIC_FONT_KEYWORDS.has(trimmed.toLowerCase())) return trimmed.toLowerCase()
+  if (trimmed.includes(',') || trimmed.includes("'") || trimmed.includes('"')) return trimmed
+  if (/[\s0-9]|[^\x20-\x7e]/.test(trimmed)) {
+    return `'${trimmed.replace(/'/g, "\\'")}'`
+  }
+  return trimmed
+}
+
+function formatFontFamilyValue(custom: string | undefined, fallback: string): string {
+  const quoted = quoteFontFamily(custom ?? '')
+  return quoted ? `${quoted}, ${fallback}` : fallback
+}
 
 const UNLOCK_HOLD_MS = 650
 const MIN_ZOOM = 0.25
@@ -205,6 +242,9 @@ export function PinCardApp(): React.JSX.Element {
   const [pin, setPin] = useState<PinCardPayload | null>(null)
   const [themes, setThemes] = useState<ThemeProfile[]>(BUILTIN_THEMES)
   const [activeThemeId, setActiveThemeId] = useState<string>(DEFAULT_THEME_ID)
+  const [editorFontFamily, setEditorFontFamily] = useState<string>('')
+  const [monoFontFamily, setMonoFontFamily] = useState<string>('')
+  const [enabledExtensions, setEnabledExtensions] = useState<string[]>(DEFAULT_ENABLED_EXTENSION_IDS)
   const [loading, setLoading] = useState<boolean>(true)
   const [copiedCard, setCopiedCard] = useState<boolean>(false)
   const [unlockHover, setUnlockHover] = useState<boolean>(false)
@@ -253,6 +293,9 @@ export function PinCardApp(): React.JSX.Element {
           setThemes(bootstrap.themes)
         }
         setActiveThemeId(bootstrap.settings.activeThemeId || DEFAULT_THEME_ID)
+        setEditorFontFamily(bootstrap.settings.editorFontFamily ?? '')
+        setMonoFontFamily(bootstrap.settings.monoFontFamily ?? '')
+        setEnabledExtensions(bootstrap.settings.enabledExtensions ?? DEFAULT_ENABLED_EXTENSION_IDS)
       } catch {
         // Keep safe empty state.
       } finally {
@@ -276,8 +319,13 @@ export function PinCardApp(): React.JSX.Element {
       if (payload.themes && payload.themes.length > 0) {
         setThemes(payload.themes)
       }
-      if (payload.settings?.activeThemeId) {
-        setActiveThemeId(payload.settings.activeThemeId)
+      if (payload.settings) {
+        if (payload.settings.activeThemeId) {
+          setActiveThemeId(payload.settings.activeThemeId)
+        }
+        setEditorFontFamily(payload.settings.editorFontFamily ?? '')
+        setMonoFontFamily(payload.settings.monoFontFamily ?? '')
+        setEnabledExtensions(payload.settings.enabledExtensions ?? DEFAULT_ENABLED_EXTENSION_IDS)
       }
     })
 
@@ -333,6 +381,8 @@ export function PinCardApp(): React.JSX.Element {
     return renderMarkdownWithPlaceholders(pin.markdownContent ?? '')
   }, [pin])
 
+  const enabledExtensionsKey = enabledExtensions.join(',')
+
   // Lazy-load KaTeX and Mermaid only when the rendered note uses them
   useEffect(() => {
     const container = noteBodyRef.current
@@ -340,13 +390,14 @@ export function PinCardApp(): React.JSX.Element {
     let cancelled = false
 
     const hydrateRichBlocks = async (): Promise<void> => {
-      // 1. KaTeX math hydration (lazy dynamic import)
+      // 1. KaTeX math hydration (lazy dynamic import + enabled extensions such as mhchem)
       if (parsedMarkdown.mathItems.length > 0) {
         try {
           const [katexMod] = await Promise.all([
             import('katex'),
             import('katex/dist/katex.min.css')
           ])
+          await ensureKatexExtensionsLoaded(enabledExtensions, pin?.markdownContent ?? '')
           if (cancelled) return
           const katex = katexMod.default
           const nodes = container.querySelectorAll<HTMLElement>('[data-math-idx]')
@@ -406,7 +457,8 @@ export function PinCardApp(): React.JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [parsedMarkdown, activeTheme.colorScheme, pinId])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parsedMarkdown, activeTheme.colorScheme, pinId, pin?.markdownContent, enabledExtensionsKey])
 
   const patchPin = useCallback(
     (
@@ -569,6 +621,20 @@ export function PinCardApp(): React.JSX.Element {
     patchPin({ clickThrough: false })
   }
 
+  const sansFontStack = useMemo(
+    () => formatFontFamilyValue(editorFontFamily, DEFAULT_SANS_FALLBACK),
+    [editorFontFamily]
+  )
+  const monoFontStack = useMemo(
+    () => formatFontFamilyValue(monoFontFamily, DEFAULT_MONO_FALLBACK),
+    [monoFontFamily]
+  )
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--fp-font-sans', sansFontStack)
+    document.documentElement.style.setProperty('--fp-font-mono', monoFontStack)
+  }, [sansFontStack, monoFontStack])
+
   const themeStyle = useMemo(
     () =>
       ({
@@ -576,9 +642,12 @@ export function PinCardApp(): React.JSX.Element {
         '--pin-surface': activeTheme.surfaceColor,
         '--pin-tint': activeTheme.tintColor,
         '--pin-text': activeTheme.textColor,
-        '--pin-tint-opacity': String(activeTheme.tintOpacity)
+        '--pin-tint-opacity': String(activeTheme.tintOpacity),
+        '--fp-font-sans': sansFontStack,
+        '--fp-font-mono': monoFontStack,
+        fontFamily: sansFontStack
       }) as React.CSSProperties,
-    [activeTheme]
+    [activeTheme, sansFontStack, monoFontStack]
   )
 
   const shellClasses = [

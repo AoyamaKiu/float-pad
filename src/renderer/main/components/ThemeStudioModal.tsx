@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import {
   CopyPlus,
   Download,
-  Eye,
-  EyeOff,
   Image as ImageIcon,
   Layers,
   Palette,
@@ -11,8 +9,7 @@ import {
   Save,
   Sparkles,
   Trash2,
-  Upload,
-  X
+  Upload
 } from 'lucide-react'
 import { DEFAULT_WALLPAPER_TRANSFORM } from '@shared/presets'
 import {
@@ -33,13 +30,13 @@ import type {
   WallpaperTransform
 } from '@shared/types'
 
-export interface ThemeStudioModalProps {
+export interface ThemeStudioPanelProps {
   themes: ThemeProfile[]
   activeThemeId: string
   unfocusedBlurMode: UnfocusedBlurMode
   unfocusedOpacity: number
+  isPeeking?: boolean
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>
-  onClose: () => void
   onSelectTheme: (themeId: string) => void
   onPreviewDraft: (draft: ThemeProfile | null) => void
   onSaveTheme: (theme: ThemeProfile, toastMessage?: string) => Promise<ThemeProfile | null>
@@ -144,8 +141,8 @@ function ColorField({ label, value, onChange }: ColorFieldProps): React.JSX.Elem
   )
 }
 
-export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Element {
-  const { themes, activeThemeId, onPreviewDraft } = props
+export function ThemeStudioPanel(props: ThemeStudioPanelProps): React.JSX.Element {
+  const { themes, activeThemeId, onPreviewDraft, isPeeking = false } = props
 
   const initialTheme = themes.find((t) => t.id === activeThemeId) ?? themes[0]
   const [draft, setDraft] = useState<ThemeProfile>(() => cloneTheme(initialTheme))
@@ -153,7 +150,6 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [peekMain, setPeekMain] = useState(false)
   const [previewAspect, setPreviewAspect] = useState<PreviewAspectMode>('current')
   const [winSize, setWinSize] = useState<{ w: number; h: number }>(() => ({
     w: Math.max(320, window.innerWidth),
@@ -208,38 +204,7 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
     const observer = new ResizeObserver(updateWidth)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [draft.wallpaperUrl, peekMain])
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        if (peekMain) {
-          setPeekMain(false)
-        } else {
-          props.onClose()
-        }
-        return
-      }
-      if (peekMain && e.code === 'Space') {
-        const target = e.target as HTMLElement | null
-        const tag = target?.tagName
-        if (
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT' ||
-          tag === 'BUTTON' ||
-          target?.isContentEditable
-        ) {
-          return
-        }
-        e.preventDefault()
-        setPeekMain(false)
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [props, peekMain])
+  }, [draft.wallpaperUrl, isPeeking])
 
   const patchDraft = (patch: Partial<ThemeProfile>): void => {
     setDraft((prev) => ({ ...prev, ...patch }))
@@ -463,72 +428,8 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
   )
 
   return (
-    <div
-      className={`fp-modal-backdrop ${peekMain ? 'is-peeking' : ''}`}
-      onClick={peekMain ? () => setPeekMain(false) : props.onClose}
-    >
-      <div
-        className={`fp-modal-shell ${peekMain ? 'is-peeking' : ''}`}
-        role="dialog"
-        aria-label={peekMain ? '正在透视主窗效果' : '主题工坊'}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {peekMain ? (
-          <div className="fp-peek-bar">
-            <div className="fp-peek-status">
-              <Eye size={14} className="fp-peek-icon" />
-              <span className="fp-peek-text">正在透视主窗效果（可随时返回继续调节）</span>
-            </div>
-            <div className="fp-peek-actions">
-              <button
-                type="button"
-                className="fp-btn is-sm is-primary"
-                onClick={() => setPeekMain(false)}
-                title="返回继续编辑 (Space / Esc)"
-              >
-                <EyeOff size={12} />
-                <span>返回主题工坊</span>
-              </button>
-              <button
-                type="button"
-                className="fp-icon-btn"
-                onClick={props.onClose}
-                title="关闭主题工坊"
-              >
-                <X size={15} />
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="fp-modal-header">
-              <div className="fp-modal-title-group">
-                <Palette size={16} style={{ color: 'var(--fp-accent)' }} />
-                <span>主题工坊</span>
-                <span className="fp-count-pill">实时预览</span>
-              </div>
-              <div className="fp-modal-header-actions">
-                <button
-                  type="button"
-                  className="fp-btn is-sm fp-peek-toggle"
-                  onClick={() => setPeekMain(true)}
-                  title="暂时收起面板，直接观察主窗口实时效果"
-                >
-                  <Eye size={13} />
-                  <span>透视主窗</span>
-                </button>
-                <button
-                  type="button"
-                  className="fp-icon-btn"
-                  onClick={props.onClose}
-                  title="关闭 (Esc)"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-            </div>
-
-        <div className="fp-modal-body fp-scroll">
+    <div className={`fp-theme-panel ${isPeeking ? 'is-hidden-while-peeking' : ''}`}>
+      <div className="fp-modal-body fp-scroll">
           {/* 1. Preset Gallery */}
           <div className="fp-section">
             <div className="fp-section-head">
@@ -1457,11 +1358,8 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
             </button>
           </div>
         </div>
-          </>
-        )}
-      </div>
     </div>
   )
 }
 
-export default ThemeStudioModal
+export default ThemeStudioPanel

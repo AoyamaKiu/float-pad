@@ -286,7 +286,14 @@ export function FloatingBallApp(): React.JSX.Element {
     dragRef.current.moved = false
     setIsPressed(false)
 
-    if (allowClick && e.button === 0 && !wasMoved) {
+    if (wasMoved) {
+      const finalX = Math.round(e.screenX - state.grabOffsetX)
+      const finalY = Math.round(e.screenY - state.grabOffsetY)
+      void window.floatpad.finishBallDrag(finalX, finalY)
+      return
+    }
+
+    if (allowClick && e.button === 0) {
       triggerLaunch()
       void window.floatpad.expandFromBall()
     }

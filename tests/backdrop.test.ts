@@ -5,9 +5,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '../src/shared/presets'
 import {
   applyWin32SwcaBackdrop,
+  deferMoveWin32Windows,
   disableWin32WindowTransitions,
+  getWin32WindowCloaked,
   hexToAbgrWithAlpha,
-  resolveSwcaGradientColor
+  resolveSwcaGradientColor,
+  setWin32WindowCloaked,
+  setWin32WindowCloakedWithResult
 } from '../src/main/win32-backdrop'
 import { FloatPadStorage, resolveAppPaths } from '../src/main/storage'
 
@@ -49,6 +53,53 @@ describe('win32-backdrop color conversion', () => {
     expect(applyWin32SwcaBackdrop(Buffer.alloc(2), 'acrylic', '#000000', 'dark')).toBe(false)
     expect(disableWin32WindowTransitions(Buffer.alloc(0))).toBe(false)
     expect(disableWin32WindowTransitions(Buffer.alloc(2))).toBe(false)
+    expect(setWin32WindowCloaked(Buffer.alloc(0), true)).toBe(false)
+    expect(setWin32WindowCloaked(Buffer.alloc(2), false)).toBe(false)
+
+    expect(setWin32WindowCloakedWithResult(Buffer.alloc(0), true)).toEqual({
+      ok: false,
+      hresult: -1
+    })
+    expect(setWin32WindowCloakedWithResult(Buffer.alloc(2), false)).toEqual({
+      ok: false,
+      hresult: -1
+    })
+    const nullHwnd = Buffer.alloc(8)
+    const cloakRes = setWin32WindowCloakedWithResult(nullHwnd, true)
+    expect(cloakRes.ok).toBe(false)
+    expect(Number.isInteger(cloakRes.hresult)).toBe(true)
+
+    expect(getWin32WindowCloaked(Buffer.alloc(0))).toEqual({
+      ok: false,
+      hresult: -1,
+      cloaked: 0
+    })
+    expect(getWin32WindowCloaked(Buffer.alloc(2))).toEqual({
+      ok: false,
+      hresult: -1,
+      cloaked: 0
+    })
+    const getRes = getWin32WindowCloaked(nullHwnd)
+    expect(getRes.ok).toBe(false)
+    expect(getRes.cloaked).toBe(0)
+    expect(Number.isInteger(getRes.hresult)).toBe(true)
+
+    expect(deferMoveWin32Windows([])).toBe(false)
+    expect(deferMoveWin32Windows([{ hwndBuf: Buffer.alloc(0), xPx: 100, yPx: 100 }])).toBe(false)
+    expect(deferMoveWin32Windows([{ hwndBuf: Buffer.alloc(2), xPx: 100, yPx: 100 }])).toBe(false)
+    expect(deferMoveWin32Windows([{ hwndBuf: nullHwnd, xPx: 100, yPx: 100 }])).toBe(false)
+    expect(
+      deferMoveWin32Windows([{ hwndBuf: Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]), xPx: Number.NaN, yPx: 0 }])
+    ).toBe(false)
+    expect(
+      deferMoveWin32Windows([
+        { hwndBuf: Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]), xPx: 3_000_000_000, yPx: 0 }
+      ])
+    ).toBe(false)
+    // Non-existent non-zero HWND exercises real BeginDeferWindowPos / DeferWindowPos FFI path safely.
+    expect(
+      deferMoveWin32Windows([{ hwndBuf: Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]), xPx: 100, yPx: 100 }])
+    ).toBe(false)
   })
 })
 

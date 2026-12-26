@@ -7,7 +7,6 @@ import {
   Eraser,
   FileCode2,
   Minimize2,
-  Palette,
   Pin,
   PinOff,
   Plus,
@@ -46,7 +45,6 @@ export interface HeaderBarProps {
   onPinActiveNote: () => void
   onCreateSnapshot: () => void
   onClearNoteWithSnapshot: () => void
-  onOpenThemeStudio: () => void
   onOpenSettings: () => void
   onToggleWindowPin: () => void
   onCollapseToBall: () => void
@@ -483,16 +481,7 @@ export function HeaderBar(props: HeaderBarProps): React.JSX.Element {
           <button
             type="button"
             className="fp-icon-btn fp-util-btn"
-            title="主题工坊（毛玻璃 / 壁纸 / 贴图）"
-            onClick={props.onOpenThemeStudio}
-          >
-            <Palette size={14} />
-          </button>
-
-          <button
-            type="button"
-            className="fp-icon-btn fp-util-btn"
-            title={trashCount > 0 ? `回收站与设置（回收站有 ${trashCount} 条）` : '回收站与设置 (Ctrl+,)'}
+            title={trashCount > 0 ? `设置与外观（回收站有 ${trashCount} 条）` : '设置与外观 (Ctrl+,)'}
             onClick={props.onOpenSettings}
           >
             <Settings size={14} />

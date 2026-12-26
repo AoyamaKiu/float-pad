@@ -21,6 +21,8 @@ export const EditorWorkspace = forwardRef<EditorWorkspaceHandle, EditorWorkspace
       note,
       viewMode,
       ideMode,
+      plainTextMode,
+      enabledExtensions,
       fontSize,
       wordWrap,
       colorScheme,
@@ -196,6 +198,8 @@ export const EditorWorkspace = forwardRef<EditorWorkspaceHandle, EditorWorkspace
                 noteId={note.id}
                 content={note.content}
                 ideMode={ideMode}
+                plainTextMode={plainTextMode}
+                enabledExtensions={enabledExtensions}
                 fontSize={fontSize}
                 wordWrap={wordWrap}
                 colorScheme={colorScheme}
@@ -237,6 +241,7 @@ export const EditorWorkspace = forwardRef<EditorWorkspaceHandle, EditorWorkspace
                 content={note.content}
                 colorScheme={colorScheme}
                 fontSize={fontSize}
+                enabledExtensions={enabledExtensions}
                 mediaMap={mediaMap}
                 onChangeContent={onChangeContent}
                 onOpenLightbox={onOpenLightbox}

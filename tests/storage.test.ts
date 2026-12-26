@@ -299,4 +299,42 @@ describe('FloatPadStorage', () => {
       await fs.rm(restoreDir, { recursive: true, force: true })
     }
   })
+
+  it('sanitizes editorFontFamily, monoFontFamily, and enabledExtensions in settings', async () => {
+    const initial = storage.getSettings()
+    expect(initial.editorFontFamily).toBe('')
+    expect(initial.monoFontFamily).toBe('')
+    expect(initial.enabledExtensions).toEqual(['mhchem'])
+
+    const longFont = `  ${'A'.repeat(240)}  `
+    const updated = await storage.updateSettings({
+      editorFontFamily: longFont,
+      monoFontFamily: '  Cascadia Code  ',
+      enabledExtensions: ['mhchem', '  toc  ', 'mhchem', '', '   ']
+    })
+    expect(updated.editorFontFamily).toHaveLength(200)
+    expect(updated.monoFontFamily).toBe('Cascadia Code')
+    expect(updated.enabledExtensions).toEqual(['mhchem', 'toc'])
+
+    // Explicit empty array stays empty (user disabled all extensions).
+    const disabledAll = await storage.updateSettings({ enabledExtensions: [] })
+    expect(disabledAll.enabledExtensions).toEqual([])
+
+    // Legacy settings missing these fields fall back safely.
+    await fs.writeFile(
+      storage.paths.settingsFile,
+      JSON.stringify({
+        activeThemeId: 'glacier-day',
+        editorFontFamily: 123,
+        monoFontFamily: null
+      }),
+      'utf-8'
+    )
+    const reopened = new FloatPadStorage(storage.paths, { imageProcessor: fakeImageProcessor })
+    await reopened.init()
+    const reloaded = reopened.getSettings()
+    expect(reloaded.editorFontFamily).toBe('')
+    expect(reloaded.monoFontFamily).toBe('')
+    expect(reloaded.enabledExtensions).toEqual(['mhchem'])
+  })
 })

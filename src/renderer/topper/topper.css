@@ -29,6 +29,26 @@ body,
   pointer-events: none;
 }
 
+.fp-topper-pop-wrap {
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: center;
+  transform-origin: bottom center;
+  pointer-events: none;
+}
+
+.fp-topper-pop-wrap.is-pop-parked {
+  transform: scale(0.93) translateY(6px);
+  transition: none;
+  will-change: transform;
+}
+
+.fp-topper-pop-wrap.is-pop-entering {
+  transform: scale(1) translateY(0);
+  transition: transform 185ms cubic-bezier(0.2, 1.15, 0.32, 1);
+  will-change: transform;
+}
+
 .fp-topper-img {
   height: 124px;
   width: auto;

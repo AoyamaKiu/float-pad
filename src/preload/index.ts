@@ -60,6 +60,7 @@ const api: FloatPadApi = {
   // Settings & Backup
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),
   updateSettings: (patch) => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_UPDATE, patch),
+  listSystemFonts: () => ipcRenderer.invoke(IPC_CHANNELS.FONTS_LIST_SYSTEM),
   exportBackupZip: () => ipcRenderer.invoke(IPC_CHANNELS.BACKUP_EXPORT_ZIP),
   importBackupZip: () => ipcRenderer.invoke(IPC_CHANNELS.BACKUP_IMPORT_ZIP),
   openDataDir: () => ipcRenderer.invoke(IPC_CHANNELS.DATA_OPEN_DIR),
@@ -69,8 +70,11 @@ const api: FloatPadApi = {
   expandFromBall: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_EXPAND_FROM_BALL),
   togglePinned: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_TOGGLE_PINNED),
   moveBall: (x, y) => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_MOVE_BALL, x, y),
+  finishBallDrag: (x, y) => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_FINISH_BALL_DRAG, x, y),
   setBallHover: (hovered) => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_SET_BALL_HOVER, hovered),
   showBallContextMenu: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_SHOW_BALL_MENU),
+  applyWindowSizePreset: (presetId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WINDOW_APPLY_SIZE_PRESET, presetId),
   minimizeMainWindow: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_MINIMIZE_MAIN),
   toggleMaximizeMainWindow: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE_MAIN),
   hideMainWindow: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_HIDE_MAIN),

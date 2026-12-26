@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import type { ColorScheme, MediaItem, TextCleanAction } from '@shared/types'
 import { applyTextCleanAction, stripMarkdownToPlain } from '@shared/text-cleaners'
+import { DEFAULT_ENABLED_EXTENSION_IDS } from './extensions/registry'
 import { FORMULA_TEMPLATES, MERMAID_TEMPLATES } from './ide-completions'
 import {
   createEditorThemeExtension,
@@ -33,6 +34,8 @@ export interface CodeMirrorEditorProps {
   noteId: string
   content: string
   ideMode: boolean
+  plainTextMode?: boolean
+  enabledExtensions?: string[]
   fontSize: number
   wordWrap: boolean
   colorScheme: ColorScheme
@@ -123,11 +126,16 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       noteId,
       content,
       ideMode,
+      plainTextMode = false,
+      enabledExtensions,
       fontSize,
       wordWrap,
       colorScheme,
       mediaMap
     } = props
+
+    const activeExtensions = enabledExtensions ?? DEFAULT_ENABLED_EXTENSION_IDS
+    const enabledExtensionsKey = activeExtensions.join(',')
 
     const hostRef = useRef<HTMLDivElement | null>(null)
     const stripRef = useRef<HTMLDivElement | null>(null)
@@ -203,7 +211,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
             ...historyKeymap,
             ...defaultKeymap
           ]),
-          comp.ide.of(createIdeExtensions(p.ideMode, p.colorScheme)),
+          comp.ide.of(createIdeExtensions(p.ideMode, p.colorScheme, p.enabledExtensions)),
           comp.lineNumbers.of(createLineNumbersExtension(p.ideMode && showLineNumbersRef.current)),
           comp.theme.of(createEditorThemeExtension(p.colorScheme, p.fontSize)),
           comp.wrap.of(p.wordWrap ? EditorView.lineWrapping : []),
@@ -470,7 +478,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
         view.setState(nextState)
         const comp = compartmentsRef.current!
         const effects = [
-          comp.ide.reconfigure(createIdeExtensions(ideMode, colorScheme)),
+          comp.ide.reconfigure(createIdeExtensions(ideMode, colorScheme, enabledExtensions)),
           comp.lineNumbers.reconfigure(createLineNumbersExtension(ideMode && showLineNumbersRef.current)),
           comp.theme.reconfigure(createEditorThemeExtension(colorScheme, fontSize)),
           comp.wrap.reconfigure(wordWrap ? EditorView.lineWrapping : []),
@@ -523,9 +531,10 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       const comp = compartmentsRef.current
       if (!view || !comp) return
       view.dispatch({
-        effects: comp.ide.reconfigure(createIdeExtensions(ideMode, colorScheme))
+        effects: comp.ide.reconfigure(createIdeExtensions(ideMode, colorScheme, activeExtensions))
       })
-    }, [ideMode, colorScheme])
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [ideMode, colorScheme, enabledExtensionsKey])
 
     useEffect(() => {
       const view = viewRef.current
@@ -850,6 +859,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
         )}
         <div
           ref={hostRef}
+          data-editor-mode={plainTextMode ? 'plain' : 'markdown'}
           className={isDropActive ? 'fp-cm-host is-drop-active' : 'fp-cm-host'}
         />
       </div>

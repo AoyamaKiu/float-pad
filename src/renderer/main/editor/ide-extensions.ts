@@ -33,7 +33,7 @@ export const lightHighlightStyle = HighlightStyle.define([
   { tag: tags.emphasis, fontStyle: 'italic' },
   { tag: tags.strikethrough, textDecoration: 'line-through', opacity: '0.68' },
   { tag: [tags.link, tags.url], color: '#2563eb' },
-  { tag: tags.monospace, fontFamily: "'Cascadia Mono', 'JetBrains Mono', Consolas, monospace", color: '#0f766e' },
+  { tag: tags.monospace, fontFamily: "var(--fp-font-mono, 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace)", color: '#0f766e' },
   { tag: tags.quote, color: '#475569', fontStyle: 'italic' },
   { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: '#7c3aed', fontWeight: '600' },
   { tag: [tags.string, tags.special(tags.string)], color: '#059669' },
@@ -53,7 +53,7 @@ export const darkHighlightStyle = HighlightStyle.define([
   { tag: tags.emphasis, fontStyle: 'italic' },
   { tag: tags.strikethrough, textDecoration: 'line-through', opacity: '0.62' },
   { tag: [tags.link, tags.url], color: '#60a5fa' },
-  { tag: tags.monospace, fontFamily: "'Cascadia Mono', 'JetBrains Mono', Consolas, monospace", color: '#5eead4' },
+  { tag: tags.monospace, fontFamily: "var(--fp-font-mono, 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace)", color: '#5eead4' },
   { tag: tags.quote, color: '#94a3b8', fontStyle: 'italic' },
   { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: '#c4b5fd', fontWeight: '600' },
   { tag: [tags.string, tags.special(tags.string)], color: '#6ee7b7' },
@@ -335,7 +335,11 @@ export function createLineNumbersExtension(enabled: boolean): Extension {
   return [lineNumbers(), highlightActiveLineGutter()]
 }
 
-export function createIdeExtensions(ideMode: boolean, colorScheme: ColorScheme): Extension {
+export function createIdeExtensions(
+  ideMode: boolean,
+  colorScheme: ColorScheme,
+  enabledExtensions?: readonly string[]
+): Extension {
   if (!ideMode) {
     return []
   }
@@ -352,7 +356,7 @@ export function createIdeExtensions(ideMode: boolean, colorScheme: ColorScheme):
     drawSelection(),
     rectangularSelection(),
     crosshairCursor(),
-    createIdeAutocompletion(),
+    createIdeAutocompletion(enabledExtensions),
     Prec.high(
       keymap.of([
         { key: 'Mod-b', preventDefault: true, run: toggleInlineMarker('**') },

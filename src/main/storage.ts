@@ -120,6 +120,7 @@ const EXT_TO_MIME: Record<string, string> = {
 
 const MAX_THUMB_DIM = 260
 const MAX_SNAPSHOTS_PER_NOTE = 30
+const MAX_FONT_FAMILY_LENGTH = 200
 const RENAME_MAX_RETRIES = 4
 const RENAME_RETRY_DELAY_MS = 20
 
@@ -227,6 +228,9 @@ function mergeSettings(raw: Partial<AppSettings> | null | undefined): AppSetting
         ? source.markdownToolsOpen
         : DEFAULT_SETTINGS.markdownToolsOpen,
     fontSize: clampNumber(source.fontSize ?? DEFAULT_SETTINGS.fontSize, 10, 32),
+    editorFontFamily: normalizeFontFamily(source.editorFontFamily),
+    monoFontFamily: normalizeFontFamily(source.monoFontFamily),
+    enabledExtensions: normalizeEnabledExtensions(source.enabledExtensions),
     maxUnlockedImages: Math.max(
       1,
       Math.min(500, Math.round(source.maxUnlockedImages ?? DEFAULT_SETTINGS.maxUnlockedImages))
@@ -263,6 +267,27 @@ function normalizeUnfocusedBlurMode(value: unknown): UnfocusedBlurMode {
     return 'swca-blur'
   }
   return DEFAULT_SETTINGS.unfocusedBlurMode
+}
+
+function normalizeFontFamily(value: unknown): string {
+  if (typeof value !== 'string') return DEFAULT_SETTINGS.editorFontFamily
+  return value.trim().slice(0, MAX_FONT_FAMILY_LENGTH)
+}
+
+function normalizeEnabledExtensions(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [...DEFAULT_SETTINGS.enabledExtensions]
+  }
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    result.push(trimmed)
+  }
+  return result
 }
 
 function clampNumber(value: number, min: number, max: number): number {

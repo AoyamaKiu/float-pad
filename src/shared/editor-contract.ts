@@ -4,6 +4,8 @@ export interface EditorWorkspaceProps {
   note: NoteItem | null
   viewMode: EditorViewMode
   ideMode: boolean
+  plainTextMode?: boolean
+  enabledExtensions?: string[]
   fontSize: number
   wordWrap: boolean
   colorScheme: ColorScheme

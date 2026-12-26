@@ -1,4 +1,10 @@
-import type { AppSettings, ThemeProfile, WallpaperTransform } from './types'
+import type {
+  AppSettings,
+  ThemeProfile,
+  WallpaperTransform,
+  WindowSizePreset,
+  WindowSizePresetId
+} from './types'
 
 export const DEFAULT_WALLPAPER_TRANSFORM: WallpaperTransform = {
   fit: 'cover',
@@ -172,6 +178,12 @@ export const BUILTIN_THEMES: ThemeProfile[] = [
 
 export const DEFAULT_THEME_ID = 'glacier-day'
 
+export const WINDOW_SIZE_PRESETS: WindowSizePreset[] = [
+  { id: 'compact', label: '窄条', shortLabel: 'S', width: 380, height: 560 },
+  { id: 'standard', label: '标准', shortLabel: 'M', width: 780, height: 620 },
+  { id: 'wide', label: '宽屏', shortLabel: 'L', width: 1080, height: 720 }
+]
+
 export const DEFAULT_SETTINGS: AppSettings = {
   activeThemeId: DEFAULT_THEME_ID,
   pinned: true,
@@ -179,6 +191,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   markdownToolsOpen: true,
   viewMode: 'split',
   fontSize: 14,
+  editorFontFamily: '',
+  monoFontFamily: '',
+  enabledExtensions: ['mhchem'],
   wordWrap: true,
   imageDrawerOpen: false,
   autoCaptureClipboardImages: true,
@@ -197,4 +212,44 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
 export function getBuiltinThemeById(themeId: string): ThemeProfile | undefined {
   return BUILTIN_THEMES.find((theme) => theme.id === themeId)
+}
+
+export function getWindowSizePresetById(presetId: WindowSizePresetId): WindowSizePreset | undefined {
+  return WINDOW_SIZE_PRESETS.find((preset) => preset.id === presetId)
+}
+
+export interface RectBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+function clampRectValue(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value))
+}
+
+/**
+ * Computes centered target bounds for a window size preset while clamping inside workArea.
+ */
+export function computeWindowPresetBounds(
+  currentBounds: RectBounds,
+  preset: Pick<WindowSizePreset, 'width' | 'height'>,
+  workArea: RectBounds
+): RectBounds {
+  const minW = 360
+  const minH = 360
+  const width = clampRectValue(Math.round(preset.width), minW, Math.max(minW, workArea.width))
+  const height = clampRectValue(Math.round(preset.height), minH, Math.max(minH, workArea.height))
+
+  const centerX = currentBounds.x + currentBounds.width / 2
+  const centerY = currentBounds.y + currentBounds.height / 2
+
+  const maxX = Math.max(workArea.x, workArea.x + workArea.width - width)
+  const maxY = Math.max(workArea.y, workArea.y + workArea.height - height)
+
+  const x = clampRectValue(Math.round(centerX - width / 2), workArea.x, maxX)
+  const y = clampRectValue(Math.round(centerY - height / 2), workArea.y, maxY)
+
+  return { x, y, width, height }
 }

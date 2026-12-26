@@ -15,9 +15,11 @@ import type {
   PinCardUpdatePatch,
   QuickDropPayload,
   ThemeAssetKind,
-  ThemeProfile
+  ThemeProfile,
+  WindowSizePresetId
 } from '@shared/types'
 import { ClipboardService } from './clipboard-service'
+import { listSystemFonts } from './fonts'
 import { HotkeyTrayManager } from './hotkey-tray'
 import { handleFloatPadProtocol, registerFloatPadSchemes } from './protocol'
 import { FloatPadStorage, resolveAppPaths } from './storage'
@@ -564,6 +566,8 @@ function registerIpcHandlers(
   // Settings & Backup
   ipcMain.handle(IPC_CHANNELS.SETTINGS_GET, () => storage.getSettings())
 
+  ipcMain.handle(IPC_CHANNELS.FONTS_LIST_SYSTEM, () => listSystemFonts())
+
   ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (_event, patch: Partial<AppSettings>) => {
     const prev = storage.getSettings()
     const updated = await storage.updateSettings(patch)
@@ -703,6 +707,10 @@ function registerIpcHandlers(
     windowManager.moveBall(x, y)
   })
 
+  ipcMain.handle(IPC_CHANNELS.WINDOW_FINISH_BALL_DRAG, (_event, x: number, y: number) => {
+    windowManager.finishBallDrag(x, y)
+  })
+
   ipcMain.handle(IPC_CHANNELS.WINDOW_SET_BALL_HOVER, (_event, hovered: boolean) => {
     windowManager.setBallHover(hovered)
   })
@@ -710,6 +718,10 @@ function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.WINDOW_SHOW_BALL_MENU, () => {
     windowManager.showBallContextMenu()
   })
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_APPLY_SIZE_PRESET, (_event, presetId: WindowSizePresetId) =>
+    windowManager.applyWindowSizePreset(presetId)
+  )
 
   ipcMain.handle(IPC_CHANNELS.WINDOW_MINIMIZE_MAIN, () => {
     windowManager.minimizeMainWindow()
