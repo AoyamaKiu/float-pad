@@ -257,7 +257,7 @@
   background: var(--fp-ed-code-bg);
   border: 1px solid var(--fp-ed-border);
   color: var(--fp-ed-text-muted);
-  font-family: 'Cascadia Mono', Consolas, 'Microsoft YaHei UI', monospace;
+  font-family: var(--fp-font-mono, 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei UI', 'PingFang SC', monospace);
   font-size: 10.5px;
   letter-spacing: 0.01em;
 }
@@ -395,7 +395,7 @@
 }
 
 .fp-ide-dd-hint {
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--fp-font-mono, 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei UI', 'PingFang SC', monospace);
   font-size: 10.5px;
   color: var(--fp-ed-text-muted);
 }
@@ -454,7 +454,10 @@
 }
 
 .fp-cm-host .cm-scroller {
-  font-family: 'Cascadia Mono', 'JetBrains Mono', 'Sarasa Mono SC', Consolas, 'Microsoft YaHei UI', monospace;
+  font-family: var(--fp-font-mono, 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei UI', 'PingFang SC', monospace);
+  font-variant-ligatures: contextual;
+  tab-size: 2;
+  -webkit-font-smoothing: antialiased;
   line-height: 1.66;
   padding: 12px 14px 64px 14px;
   background: transparent;
@@ -598,7 +601,7 @@
 }
 
 .fp-cm-host .cm-tooltip-autocomplete .cm-completionLabel {
-  font-family: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+  font-family: var(--fp-font-mono, 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei UI', 'PingFang SC', monospace);
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
@@ -705,7 +708,7 @@
   border: 1px solid var(--fp-ed-border);
   border-radius: 6px;
   background: transparent;
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--fp-font-mono, 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei UI', 'PingFang SC', monospace);
   font-size: 11px;
   font-weight: 600;
   color: var(--fp-ed-text-muted);
@@ -756,9 +759,13 @@
 
 /* Inline Image Preview Chip Widget */
 .fp-inline-img-strip {
+  container-type: inline-size;
+  container-name: inline-img;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
   padding: 6px 0 8px 0;
   user-select: none;
 }
@@ -768,7 +775,9 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   max-width: 100%;
+  box-sizing: border-box;
   padding: 6px;
   border-radius: 10px;
   border: 1px solid var(--fp-ed-border);
@@ -811,7 +820,8 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 84px;
+  flex: 1 1 auto;
+  min-width: 0;
   max-width: 220px;
   padding-right: 4px;
 }
@@ -832,7 +842,7 @@
   width: fit-content;
   padding: 1px 6px;
   border-radius: 999px;
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--fp-font-mono, 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei UI', 'PingFang SC', monospace);
   font-size: 10.5px;
   color: var(--fp-ed-text-muted);
   background: var(--fp-ed-code-bg);
@@ -840,10 +850,12 @@
 
 .fp-inline-img-actions {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
+  min-width: 0;
   margin-top: 2px;
-  opacity: 0.72;
+  opacity: 0.78;
   transition: opacity 140ms ease;
 }
 
@@ -855,6 +867,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   gap: 3px;
   height: 22px;
   padding: 0 6px;
@@ -864,6 +877,8 @@
   color: var(--fp-ed-text);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
   font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
@@ -872,6 +887,39 @@
   background: color-mix(in srgb, var(--fp-ed-accent) 14%, transparent);
   border-color: color-mix(in srgb, var(--fp-ed-accent) 42%, transparent);
   color: var(--fp-ed-accent);
+}
+
+@container inline-img (max-width: 440px) {
+  .fp-inline-img-card {
+    gap: 8px;
+    padding: 5px;
+  }
+  .fp-inline-img-thumb {
+    max-width: 112px;
+    max-height: 76px;
+  }
+  .fp-inline-img-meta {
+    padding-right: 2px;
+  }
+  .fp-inline-img-act {
+    padding: 0 5px;
+    font-size: 10.5px;
+    gap: 2.5px;
+  }
+}
+
+@container inline-img (max-width: 340px) {
+  .fp-inline-img-thumb {
+    max-width: 92px;
+    max-height: 64px;
+  }
+  .fp-inline-img-act-label {
+    display: none;
+  }
+  .fp-inline-img-act {
+    padding: 0 6px;
+    min-width: 24px;
+  }
 }
 
 /* Rendered Markdown Preview */
@@ -1004,7 +1052,9 @@
   border-radius: 5px;
   background: var(--fp-ed-code-bg);
   border: 1px solid var(--fp-ed-border);
-  font-family: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+  font-family: var(--fp-font-mono, 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei UI', 'PingFang SC', monospace);
+  font-variant-ligatures: contextual;
+  -webkit-font-smoothing: antialiased;
   font-size: 0.88em;
 }
 
@@ -1030,7 +1080,7 @@
 }
 
 .fp-code-lang {
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--fp-font-mono, 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei UI', 'PingFang SC', monospace);
   font-size: 11px;
   font-weight: 600;
   text-transform: lowercase;
@@ -1066,19 +1116,27 @@
 
 .fp-code-card pre {
   margin: 0;
-  padding: 11px 13px;
+  padding: 12px 14px;
   overflow-x: auto;
-  font-family: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+  font-family: var(--fp-font-mono, 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei UI', 'PingFang SC', monospace);
+  font-variant-ligatures: contextual;
+  tab-size: 2;
+  -webkit-font-smoothing: antialiased;
   font-size: 0.88em;
-  line-height: 1.55;
+  line-height: 1.62;
   background: transparent;
 }
 
 .fp-code-card pre code {
+  display: block;
   padding: 0;
   border: none;
   background: transparent;
+  font-family: inherit;
+  font-variant-ligatures: inherit;
+  tab-size: inherit;
   font-size: inherit;
+  line-height: inherit;
 }
 
 /* Tables */
@@ -1233,7 +1291,7 @@
 }
 
 .fp-math-pending {
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--fp-font-mono, 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei UI', 'PingFang SC', monospace);
   font-size: 0.88em;
   color: var(--fp-ed-text-muted);
 }
@@ -1271,7 +1329,7 @@
   padding: 10px 12px;
   background: var(--fp-ed-danger-bg);
   color: var(--fp-ed-danger);
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--fp-font-mono, 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei UI', 'PingFang SC', monospace);
   font-size: 11.5px;
   white-space: pre-wrap;
   word-break: break-word;

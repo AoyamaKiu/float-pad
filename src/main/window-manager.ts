@@ -13,9 +13,12 @@ import type {
 } from '@shared/types'
 import type { FloatPadStorage } from './storage'
 
-const BALL_SIZE = 76
+const BALL_ORB_SIZE = 56
+const BALL_SIZE = 104
+const BALL_ORB_INSET = (BALL_SIZE - BALL_ORB_SIZE) / 2 // 24px transparent shadow buffer on all 4 sides
 const BALL_DOCK_THRESHOLD = 16
-const BALL_PEEK_VISIBLE = 28
+// Docked slice of the 104px window so ~28px (half of the 56px visible orb) peeks cleanly from screen edge.
+const BALL_PEEK_VISIBLE = BALL_ORB_INSET + 28
 const BLUR_COLLAPSE_DELAY_MS = 160
 const BOUNDS_SAVE_DEBOUNCE_MS = 400
 const TOPPER_HEIGHT = 250
@@ -261,7 +264,7 @@ export class WindowManager {
 
     const win = new BrowserWindow({
       ...bounds,
-      minWidth: 420,
+      minWidth: 360,
       minHeight: 360,
       // On Windows 11, titleBarStyle: 'hidden' (without titleBarOverlay) keeps native DWM
       // rounded corners, shadow, edge resize, and live Acrylic/Mica blur with NO titlebar buttons.
@@ -472,7 +475,7 @@ export class WindowManager {
     height: number
   } {
     const primary = screen.getPrimaryDisplay().workArea
-    const width = clamp(bounds.width || 780, 420, Math.max(420, primary.width))
+    const width = clamp(bounds.width || 780, 360, Math.max(360, primary.width))
     const height = clamp(bounds.height || 620, 360, Math.max(360, primary.height))
 
     if (typeof bounds.x === 'number' && typeof bounds.y === 'number') {
@@ -575,8 +578,8 @@ export class WindowManager {
 
     this.dockEdge = null
     this.ballHovered = false
-    const ballX = Math.round(area.x + area.width - BALL_SIZE - 24)
-    const ballY = Math.round(area.y + area.height - BALL_SIZE - 72)
+    const ballX = Math.round(area.x + area.width - BALL_SIZE - 10)
+    const ballY = Math.round(area.y + area.height - BALL_SIZE - 58)
     this.lastBallAnchorY = ballY
 
     const ball = this.getBallWindow()
@@ -624,8 +627,8 @@ export class WindowManager {
     }
 
     const area = screen.getPrimaryDisplay().workArea
-    const x = Math.round(area.x + area.width - BALL_SIZE - 24)
-    const y = Math.round(area.y + area.height - BALL_SIZE - 72)
+    const x = Math.round(area.x + area.width - BALL_SIZE - 10)
+    const y = Math.round(area.y + area.height - BALL_SIZE - 58)
     this.dockEdge = null
     this.lastBallAnchorY = y
     return { x, y }
@@ -643,6 +646,8 @@ export class WindowManager {
       height: BALL_SIZE,
       frame: false,
       transparent: true,
+      thickFrame: false,
+      roundedCorners: false,
       alwaysOnTop: true,
       skipTaskbar: true,
       resizable: false,

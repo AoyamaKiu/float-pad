@@ -1,4 +1,5 @@
-import { app, dialog, ipcMain, shell } from 'electron'
+import { app, clipboard, dialog, ipcMain, shell } from 'electron'
+import { spawn } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { IPC_CHANNELS } from '@shared/ipc-channels'
@@ -145,7 +146,9 @@ if (!singleInstanceLock) {
         })
       },
       onOpenDataDir: () => {
-        void shell.openPath(appPaths.dataDir)
+        void openDirectorySafely(appPaths.dataDir, (message, level) => {
+          windowManager?.broadcastToast({ message, level })
+        })
       },
       onQuitApp: quitCleanly,
       getState: () => {
@@ -165,6 +168,104 @@ if (!singleInstanceLock) {
     hotkeyTray.registerHotkeys(initialSettings.toggleHotkey, initialSettings.relayHotkey)
     clipboardService.syncWatcherState(initialSettings.autoCaptureClipboardImages)
   })
+}
+
+const WIN_STATUS_DLL_INIT_FAILED = 0xc0000142 // 3221225794: Explorer rejected under Low Mandatory Level
+
+async function openDirectorySafely(
+  dirPath: string,
+  notify?: (message: string, level: 'info' | 'success' | 'warning' | 'error') => void
+): Promise<void> {
+  const target =
+    process.platform === 'win32' ? path.win32.resolve(dirPath) : path.resolve(dirPath)
+
+  try {
+    await fs.mkdir(target, { recursive: true })
+    await fs.access(target)
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    notify?.(`无法创建或访问数据目录：${detail}（${target}）`, 'error')
+    return
+  }
+
+  if (process.platform === 'win32') {
+    const explorerExe = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe')
+    const outcome = await new Promise<'ok' | 'spawn-error' | { exitCode: number }>((resolve) => {
+      let settled = false
+      const finish = (result: 'ok' | 'spawn-error' | { exitCode: number }): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(result)
+      }
+
+      let child: ReturnType<typeof spawn>
+      try {
+        child = spawn(explorerExe, [target], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: false
+        })
+      } catch {
+        resolve('spawn-error')
+        return
+      }
+
+      // If Explorer stays alive past the initial handshake window, detach cleanly.
+      const timer = setTimeout(() => {
+        child.unref()
+        finish('ok')
+      }, 650)
+
+      child.once('error', () => {
+        finish('spawn-error')
+      })
+
+      child.once('exit', (code) => {
+        // Windows explorer.exe commonly returns 0 or 1 when delegating to the running shell.
+        if (code === null || code === 0 || code === 1) {
+          finish('ok')
+        } else {
+          finish({ exitCode: code })
+        }
+      })
+    })
+
+    if (outcome === 'ok') {
+      return
+    }
+
+    if (typeof outcome === 'object') {
+      if (outcome.exitCode === WIN_STATUS_DLL_INIT_FAILED) {
+        let copied = false
+        try {
+          clipboard.writeText(target)
+          copied = true
+        } catch {
+          // Clipboard may be unavailable in restricted contexts; still surface the path.
+        }
+        notify?.(
+          copied
+            ? `当前目录受 Windows 低完整性标签限制，无法直接唤起资源管理器；已自动复制路径，可在资源管理器地址栏粘贴打开：${target}`
+            : `当前目录受 Windows 低完整性标签限制，无法直接唤起资源管理器，请手动打开：${target}`,
+          'warning'
+        )
+        return
+      }
+      notify?.(`资源管理器打开目录失败（退出码 ${outcome.exitCode}）：${target}`, 'error')
+      return
+    }
+  }
+
+  try {
+    const errMsg = await shell.openPath(target)
+    if (errMsg) {
+      notify?.(`无法打开数据目录：${errMsg}（${target}）`, 'error')
+    }
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    notify?.(`无法打开数据目录：${detail}（${target}）`, 'error')
+  }
 }
 
 function registerIpcHandlers(
@@ -572,7 +673,9 @@ function registerIpcHandlers(
   })
 
   ipcMain.handle(IPC_CHANNELS.DATA_OPEN_DIR, async () => {
-    await shell.openPath(storage.paths.dataDir)
+    await openDirectorySafely(storage.paths.dataDir, (message, level) => {
+      windowManager.broadcastToast({ message, level })
+    })
   })
 
   // Window controls

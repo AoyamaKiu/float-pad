@@ -152,6 +152,7 @@ class InlineImageLineWidget extends WidgetType {
         btn.title = title
         btn.appendChild(createActionSvg(kind))
         const span = document.createElement('span')
+        span.className = 'fp-inline-img-act-label'
         span.textContent = text
         btn.appendChild(span)
         btn.addEventListener('mousedown', (e) => {
