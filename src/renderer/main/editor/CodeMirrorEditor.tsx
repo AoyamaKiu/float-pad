@@ -3,14 +3,26 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { indentUnit } from '@codemirror/language'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { Compartment, EditorState } from '@codemirror/state'
-import { EditorView, dropCursor, highlightActiveLine, keymap } from '@codemirror/view'
-import { Pin } from 'lucide-react'
+import { EditorView, dropCursor, keymap } from '@codemirror/view'
+import {
+  CheckSquare,
+  ChevronDown,
+  Code2,
+  GitBranch,
+  Hash,
+  Heading2,
+  Pin,
+  Sigma,
+  Table2
+} from 'lucide-react'
 import type { ColorScheme, MediaItem, TextCleanAction } from '@shared/types'
 import { applyTextCleanAction, stripMarkdownToPlain } from '@shared/text-cleaners'
+import { FORMULA_TEMPLATES, MERMAID_TEMPLATES } from './ide-completions'
 import {
-  IDE_QUICK_INSERTS,
   createEditorThemeExtension,
-  createIdeExtensions
+  createIdeExtensions,
+  createLineNumbersExtension,
+  openReplacePanel
 } from './ide-extensions'
 import {
   createInlineImageExtension,
@@ -51,13 +63,15 @@ const SEARCH_PHRASES: Record<string, string> = {
   next: '下一个',
   previous: '上一个',
   all: '全部',
-  'match case': '区分大小写',
-  regexp: '正则',
-  'by word': '全词',
+  'match case': 'Aa',
+  regexp: '.*',
+  'by word': '\\b',
   replace: '替换',
   'replace all': '全部替换',
   close: '关闭'
 }
+
+type OpenMenuKind = 'mermaid' | 'formula' | null
 
 function buildCleanLineInsert(docText: string, from: number, to: number, snippet: string): string {
   const before = from > 0 ? docText[from - 1] : '\n'
@@ -67,9 +81,7 @@ function buildCleanLineInsert(docText: string, from: number, to: number, snippet
   return `${prefix}${snippet}${suffix}`
 }
 
-function isDroppedMediaPayload(
-  raw: string
-): raw is string {
+function isDroppedMediaPayload(raw: string): raw is string {
   return raw.trim().startsWith('{')
 }
 
@@ -118,13 +130,18 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     } = props
 
     const hostRef = useRef<HTMLDivElement | null>(null)
+    const stripRef = useRef<HTMLDivElement | null>(null)
     const viewRef = useRef<EditorView | null>(null)
     const [isDropActive, setIsDropActive] = useState(false)
+    const [showLineNumbers, setShowLineNumbers] = useState(true)
+    const [openMenu, setOpenMenu] = useState<OpenMenuKind>(null)
     const dragCounterRef = useRef(0)
 
     // Keep latest callbacks/props in refs so CodeMirror extensions never go stale
     const callbacksRef = useRef(props)
     callbacksRef.current = props
+    const showLineNumbersRef = useRef(showLineNumbers)
+    showLineNumbersRef.current = showLineNumbers
 
     // Prevent echoing external content sync back into onChangeContent
     const suppressChangeRef = useRef(false)
@@ -135,12 +152,14 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     // Dynamic Compartments so changing settings NEVER destroys EditorView or undo history
     const compartmentsRef = useRef<{
       ide: Compartment
+      lineNumbers: Compartment
       theme: Compartment
       wrap: Compartment
     } | null>(null)
     if (!compartmentsRef.current) {
       compartmentsRef.current = {
         ide: new Compartment(),
+        lineNumbers: new Compartment(),
         theme: new Compartment(),
         wrap: new Compartment()
       }
@@ -155,7 +174,6 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
         extensions: [
           history(),
           dropCursor(),
-          highlightActiveLine(),
           highlightSelectionMatches(),
           indentUnit.of('  '),
           EditorState.phrases.of(SEARCH_PHRASES),
@@ -175,12 +193,18 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
                 return true
               }
             },
+            {
+              key: 'Mod-h',
+              preventDefault: true,
+              run: openReplacePanel
+            },
             indentWithTab,
             ...searchKeymap,
             ...historyKeymap,
             ...defaultKeymap
           ]),
           comp.ide.of(createIdeExtensions(p.ideMode, p.colorScheme)),
+          comp.lineNumbers.of(createLineNumbersExtension(p.ideMode && showLineNumbersRef.current)),
           comp.theme.of(createEditorThemeExtension(p.colorScheme, p.fontSize)),
           comp.wrap.of(p.wordWrap ? EditorView.lineWrapping : []),
           createInlineImageExtension(p.mediaMap, {
@@ -396,6 +420,35 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
 
+    // Close toolbar dropdowns on outside pointerdown or Escape
+    useEffect(() => {
+      if (!openMenu) return
+      const handlePointerDown = (e: PointerEvent): void => {
+        const target = e.target as Node | null
+        if (stripRef.current && target && !stripRef.current.contains(target)) {
+          setOpenMenu(null)
+        }
+      }
+      const handleKeyDown = (e: KeyboardEvent): void => {
+        if (e.key === 'Escape') {
+          setOpenMenu(null)
+        }
+      }
+      document.addEventListener('pointerdown', handlePointerDown)
+      document.addEventListener('keydown', handleKeyDown)
+      return () => {
+        document.removeEventListener('pointerdown', handlePointerDown)
+        document.removeEventListener('keydown', handleKeyDown)
+      }
+    }, [openMenu])
+
+    // Reset dropdowns when exiting IDE mode
+    useEffect(() => {
+      if (!ideMode && openMenu) {
+        setOpenMenu(null)
+      }
+    }, [ideMode, openMenu])
+
     // Switch note cleanly while preserving per-note undo history
     useEffect(() => {
       const view = viewRef.current
@@ -418,6 +471,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
         const comp = compartmentsRef.current!
         const effects = [
           comp.ide.reconfigure(createIdeExtensions(ideMode, colorScheme)),
+          comp.lineNumbers.reconfigure(createLineNumbersExtension(ideMode && showLineNumbersRef.current)),
           comp.theme.reconfigure(createEditorThemeExtension(colorScheme, fontSize)),
           comp.wrap.reconfigure(wordWrap ? EditorView.lineWrapping : []),
           setInlineImageMediaEffect.of(mediaMap)
@@ -478,6 +532,15 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       const comp = compartmentsRef.current
       if (!view || !comp) return
       view.dispatch({
+        effects: comp.lineNumbers.reconfigure(createLineNumbersExtension(ideMode && showLineNumbers))
+      })
+    }, [ideMode, showLineNumbers])
+
+    useEffect(() => {
+      const view = viewRef.current
+      const comp = compartmentsRef.current
+      if (!view || !comp) return
+      view.dispatch({
         effects: comp.theme.reconfigure(createEditorThemeExtension(colorScheme, fontSize))
       })
     }, [colorScheme, fontSize])
@@ -499,17 +562,28 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       })
     }, [mediaMap])
 
-    const insertTextInternal = (text: string, cursorOffset?: number): void => {
+    const insertTextInternal = (text: string, cursorOffset?: number, blockLine = false): void => {
       const view = viewRef.current
       if (!view) return
       const sel = view.state.selection.main
+      let insert = text
+      let extraPrefixLen = 0
+      if (blockLine) {
+        const docText = view.state.doc.toString()
+        const before = sel.from > 0 ? docText[sel.from - 1] : '\n'
+        const after = sel.to < docText.length ? docText[sel.to] : '\n'
+        const prefix = before === '\n' ? '' : '\n'
+        const suffix = after === '\n' ? '' : '\n'
+        insert = `${prefix}${text}${suffix}`
+        extraPrefixLen = prefix.length
+      }
       const nextCursor =
         typeof cursorOffset === 'number'
-          ? sel.from + cursorOffset
-          : sel.from + text.length
+          ? sel.from + extraPrefixLen + cursorOffset
+          : sel.from + insert.length
       view.dispatch({
-        changes: { from: sel.from, to: sel.to, insert: text },
-        selection: { anchor: Math.min(nextCursor, sel.from + text.length) }
+        changes: { from: sel.from, to: sel.to, insert },
+        selection: { anchor: Math.min(nextCursor, sel.from + insert.length) }
       })
       view.focus()
     }
@@ -606,31 +680,172 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     return (
       <div className="fp-cm-wrapper">
         {ideMode && (
-          <div className="fp-ide-strip" role="toolbar" aria-label="Markdown 快捷插入">
-            {IDE_QUICK_INSERTS.map((item) => (
+          <div ref={stripRef} className="fp-ide-strip-wrap">
+            <div className="fp-ide-strip" role="toolbar" aria-label="IDE 快捷插入">
+              <div className="fp-ide-strip-group">
+                {/* Mermaid Dropdown */}
+                <div className="fp-ide-menu-anchor">
+                  <button
+                    type="button"
+                    className={
+                      openMenu === 'mermaid'
+                        ? 'fp-ide-strip-btn is-open'
+                        : 'fp-ide-strip-btn'
+                    }
+                    title="插入 Mermaid 图表模板"
+                    aria-haspopup="menu"
+                    aria-expanded={openMenu === 'mermaid'}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setOpenMenu((cur) => (cur === 'mermaid' ? null : 'mermaid'))}
+                  >
+                    <GitBranch size={12} />
+                    <span className="fp-ide-label-mid">Mermaid</span>
+                    <ChevronDown size={11} className="fp-ide-caret" />
+                  </button>
+                  {openMenu === 'mermaid' && (
+                    <div className="fp-ide-dropdown" role="menu" aria-label="Mermaid 图表模板">
+                      {MERMAID_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          role="menuitem"
+                          className="fp-ide-dropdown-item"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            insertTextInternal(tpl.snippet, tpl.cursorOffset, true)
+                            setOpenMenu(null)
+                          }}
+                        >
+                          <span className="fp-ide-dd-title">{tpl.label}</span>
+                          <span className="fp-ide-dd-hint">{tpl.command}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Formula Dropdown */}
+                <div className="fp-ide-menu-anchor">
+                  <button
+                    type="button"
+                    className={
+                      openMenu === 'formula'
+                        ? 'fp-ide-strip-btn is-open'
+                        : 'fp-ide-strip-btn'
+                    }
+                    title="插入 LaTeX 公式模板 (Ctrl+Shift+M)"
+                    aria-haspopup="menu"
+                    aria-expanded={openMenu === 'formula'}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setOpenMenu((cur) => (cur === 'formula' ? null : 'formula'))}
+                  >
+                    <Sigma size={12} />
+                    <span className="fp-ide-label-mid">公式</span>
+                    <ChevronDown size={11} className="fp-ide-caret" />
+                  </button>
+                  {openMenu === 'formula' && (
+                    <div className="fp-ide-dropdown" role="menu" aria-label="LaTeX 公式模板">
+                      {FORMULA_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          role="menuitem"
+                          className="fp-ide-dropdown-item"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            insertTextInternal(tpl.snippet, tpl.cursorOffset, true)
+                            setOpenMenu(null)
+                          }}
+                        >
+                          <span className="fp-ide-dd-title">{tpl.label}</span>
+                          <span className="fp-ide-dd-hint">{tpl.detail}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <span className="fp-ide-strip-sep" />
+
+                <button
+                  type="button"
+                  className="fp-ide-strip-btn is-icon-tight"
+                  title="插入二级标题 (输入 /h1 /h2 /h3 可选)"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => insertTextInternal('## ')}
+                >
+                  <Heading2 size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="fp-ide-strip-btn"
+                  title="插入待办事项 (- [ ])"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => insertTextInternal('- [ ] ')}
+                >
+                  <CheckSquare size={12} />
+                  <span className="fp-ide-label-narrow-hide">待办</span>
+                </button>
+                <button
+                  type="button"
+                  className="fp-ide-strip-btn"
+                  title="插入代码块"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => insertTextInternal('```ts\n\n```', 6, true)}
+                >
+                  <Code2 size={12} />
+                  <span className="fp-ide-label-narrow-hide">代码</span>
+                </button>
+                <button
+                  type="button"
+                  className="fp-ide-strip-btn"
+                  title="插入 Markdown 表格"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() =>
+                    insertTextInternal('| 列 1 | 列 2 |\n| --- | --- |\n| 内容 | 内容 |', undefined, true)
+                  }
+                >
+                  <Table2 size={12} />
+                  <span className="fp-ide-label-narrow-hide">表格</span>
+                </button>
+
+                <span className="fp-ide-strip-sep" />
+
+                <button
+                  type="button"
+                  className={
+                    showLineNumbers
+                      ? 'fp-ide-strip-btn is-toggle-active'
+                      : 'fp-ide-strip-btn'
+                  }
+                  title={showLineNumbers ? '隐藏行号' : '显示行号'}
+                  aria-pressed={showLineNumbers}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setShowLineNumbers((prev) => !prev)}
+                >
+                  <Hash size={12} />
+                  <span className="fp-ide-label-wide">行号</span>
+                </button>
+              </div>
+
+              <span className="fp-ide-strip-spacer" />
+
+              <span className="fp-ide-hint-badge" aria-hidden="true">
+                / 命令 · \ 公式
+              </span>
+
               <button
-                key={item.id}
                 type="button"
-                className="fp-ide-strip-btn"
-                title={item.title}
+                className="fp-ide-strip-btn is-accent fp-ide-pin-btn"
+                title="将当前选中内容钉出为独立挂看窗 (Ctrl+Shift+P)"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => insertTextInternal(item.snippet, item.cursorOffset)}
+                onClick={handlePinSelectionClick}
               >
-                {item.label}
+                <Pin size={12} />
+                <span className="fp-ide-pin-short">钉出</span>
+                <span className="fp-ide-pin-long">选区</span>
               </button>
-            ))}
-            <span className="fp-ide-strip-spacer" />
-            <span className="fp-ide-strip-sep" />
-            <button
-              type="button"
-              className="fp-ide-strip-btn is-accent"
-              title="将当前选中内容钉出为独立挂看窗 (Ctrl+Shift+P)"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={handlePinSelectionClick}
-            >
-              <Pin size={12} />
-              <span>钉出选中内容</span>
-            </button>
+            </div>
           </div>
         )}
         <div

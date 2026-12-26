@@ -1,10 +1,29 @@
+import { acceptCompletion, closeBrackets, closeBracketsKeymap, completionStatus } from '@codemirror/autocomplete'
+import { deleteLine, moveLineDown, moveLineUp } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
-import { HighlightStyle, bracketMatching, foldGutter, foldKeymap, syntaxHighlighting } from '@codemirror/language'
+import {
+  HighlightStyle,
+  bracketMatching,
+  foldGutter,
+  foldKeymap,
+  syntaxHighlighting
+} from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
-import type { Extension } from '@codemirror/state'
-import { EditorView, keymap } from '@codemirror/view'
+import { openSearchPanel, selectNextOccurrence } from '@codemirror/search'
+import { EditorSelection, EditorState, Prec, type Extension } from '@codemirror/state'
+import {
+  EditorView,
+  crosshairCursor,
+  drawSelection,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  keymap,
+  lineNumbers,
+  rectangularSelection
+} from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import type { ColorScheme } from '@shared/types'
+import { createIdeAutocompletion } from './ide-completions'
 
 export const lightHighlightStyle = HighlightStyle.define([
   { tag: tags.heading1, fontWeight: '700', fontSize: '1.22em', color: '#0f172a' },
@@ -47,10 +66,195 @@ export const darkHighlightStyle = HighlightStyle.define([
 ])
 
 /**
+ * Multi-cursor-aware inline wrapper toggle (e.g. `**`, `*`, `~~`, `` ` ``, `$`).
+ */
+export function toggleInlineMarker(marker: string): (view: EditorView) => boolean {
+  const mLen = marker.length
+  return (view: EditorView): boolean => {
+    const tr = view.state.changeByRange((range) => {
+      const selected = view.state.sliceDoc(range.from, range.to)
+
+      // Case 1: Selected text itself starts and ends with the marker
+      if (
+        !range.empty &&
+        selected.length >= mLen * 2 &&
+        selected.startsWith(marker) &&
+        selected.endsWith(marker)
+      ) {
+        const inner = selected.slice(mLen, selected.length - mLen)
+        return {
+          changes: { from: range.from, to: range.to, insert: inner },
+          range: EditorSelection.range(range.from, range.from + inner.length)
+        }
+      }
+
+      // Case 2: Marker immediately wraps the range outside
+      const before = range.from >= mLen ? view.state.sliceDoc(range.from - mLen, range.from) : ''
+      const after =
+        range.to + mLen <= view.state.doc.length
+          ? view.state.sliceDoc(range.to, range.to + mLen)
+          : ''
+      if (before === marker && after === marker) {
+        return {
+          changes: [
+            { from: range.from - mLen, to: range.from, insert: '' },
+            { from: range.to, to: range.to + mLen, insert: '' }
+          ],
+          range: EditorSelection.range(range.from - mLen, range.to - mLen)
+        }
+      }
+
+      // Case 3: Wrap selection (or insert empty marker pair)
+      const insert = `${marker}${selected}${marker}`
+      return {
+        changes: { from: range.from, to: range.to, insert },
+        range: EditorSelection.range(range.from + mLen, range.from + mLen + selected.length)
+      }
+    })
+
+    view.dispatch(tr, { scrollIntoView: true, userEvent: 'input.format' })
+    return true
+  }
+}
+
+/**
+ * Toggle inline `$...$` or block `$$\n...\n$$` math formula.
+ */
+function toggleMathShortcut(view: EditorView): boolean {
+  const { state } = view
+  const sel = state.selection.main
+  const selected = sel.empty ? '' : state.sliceDoc(sel.from, sel.to)
+
+  if (selected.includes('\n')) {
+    const trimmed = selected.trim()
+    if (trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length >= 4) {
+      const inner = trimmed.slice(2, trimmed.length - 2).replace(/^\n|\n$/g, '')
+      view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert: inner },
+        selection: { anchor: sel.from, head: sel.from + inner.length }
+      })
+    } else {
+      const insert = `$$\n${selected}\n$$`
+      view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert },
+        selection: { anchor: sel.from + 3, head: sel.from + 3 + selected.length }
+      })
+    }
+    return true
+  }
+
+  if (sel.empty) {
+    const line = state.doc.lineAt(sel.head)
+    if (!line.text.trim()) {
+      const insert = '$$\n\n$$'
+      view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert },
+        selection: { anchor: sel.from + 3 }
+      })
+      return true
+    }
+  }
+
+  return toggleInlineMarker('$')(view)
+}
+
+/**
+ * Smart link wrap/insert (`Mod-k`).
+ */
+function insertOrWrapLink(view: EditorView): boolean {
+  const { state } = view
+  const sel = state.selection.main
+  const selected = sel.empty ? '' : state.sliceDoc(sel.from, sel.to)
+
+  if (/^https?:\/\/\S+$/i.test(selected.trim())) {
+    const label = '链接文本'
+    const insert = `[${label}](${selected.trim()})`
+    view.dispatch({
+      changes: { from: sel.from, to: sel.to, insert },
+      selection: { anchor: sel.from + 1, head: sel.from + 1 + label.length }
+    })
+    return true
+  }
+
+  if (!sel.empty) {
+    const placeholderUrl = 'https://'
+    const insert = `[${selected}](${placeholderUrl})`
+    const urlStart = sel.from + selected.length + 3
+    view.dispatch({
+      changes: { from: sel.from, to: sel.to, insert },
+      selection: { anchor: urlStart, head: urlStart + placeholderUrl.length }
+    })
+    return true
+  }
+
+  const label = '链接文本'
+  const url = 'url'
+  const insert = `[${label}](${url})`
+  view.dispatch({
+    changes: { from: sel.from, to: sel.to, insert },
+    selection: { anchor: sel.from + 1, head: sel.from + 1 + label.length }
+  })
+  return true
+}
+
+/**
+ * Opens CodeMirror search panel and moves focus straight to the Replace input (`Mod-h`).
+ */
+export function openReplacePanel(view: EditorView): boolean {
+  openSearchPanel(view)
+  window.requestAnimationFrame(() => {
+    const replaceInput = view.dom.querySelector<HTMLInputElement>('.cm-search input[name="replace"]')
+    if (replaceInput) {
+      replaceInput.focus()
+      replaceInput.select()
+    }
+  })
+  return true
+}
+
+/**
+ * Smart wrap-on-type for Markdown delimiters when text is selected (`*`, `~`, `` ` ``, `$`).
+ * Brackets and quotes (`()`, `[]`, `{}`, `""`, `''`) are handled by `closeBrackets()`.
+ */
+const SMART_WRAP_CHARS = new Set(['*', '~', '`', '$'])
+
+const smartWrapSelectionHandler = EditorView.inputHandler.of((view, from, to, text) => {
+  if (from === to || text.length !== 1 || !SMART_WRAP_CHARS.has(text)) {
+    return false
+  }
+  const hasSelection = view.state.selection.ranges.some((r) => !r.empty)
+  if (!hasSelection) {
+    return false
+  }
+
+  const tr = view.state.changeByRange((range) => {
+    if (range.empty) {
+      return {
+        changes: { from: range.from, to: range.to, insert: text },
+        range: EditorSelection.cursor(range.from + 1)
+      }
+    }
+    const inner = view.state.sliceDoc(range.from, range.to)
+    const wrapped = `${text}${inner}${text}`
+    return {
+      changes: { from: range.from, to: range.to, insert: wrapped },
+      range: EditorSelection.range(range.from + 1, range.from + 1 + inner.length)
+    }
+  })
+
+  view.dispatch(tr, { scrollIntoView: true, userEvent: 'input.type' })
+  return true
+})
+
+/**
  * Smart Enter continuation for Markdown lists, task items (`- [ ] `), ordered lists, and blockquotes.
  * Pressing Enter on an empty list item exits the list cleanly.
  */
 function handleMarkdownEnter(view: EditorView): boolean {
+  if (completionStatus(view.state) === 'active') {
+    return false
+  }
+
   const { state } = view
   const sel = state.selection.main
   if (!sel.empty) return false
@@ -126,6 +330,11 @@ function handleMarkdownEnter(view: EditorView): boolean {
   return false
 }
 
+export function createLineNumbersExtension(enabled: boolean): Extension {
+  if (!enabled) return []
+  return [lineNumbers(), highlightActiveLineGutter()]
+}
+
 export function createIdeExtensions(ideMode: boolean, colorScheme: ColorScheme): Extension {
   if (!ideMode) {
     return []
@@ -135,9 +344,33 @@ export function createIdeExtensions(ideMode: boolean, colorScheme: ColorScheme):
     markdown({ codeLanguages: languages }),
     syntaxHighlighting(colorScheme === 'dark' ? darkHighlightStyle : lightHighlightStyle),
     bracketMatching(),
+    smartWrapSelectionHandler,
+    closeBrackets(),
     foldGutter(),
+    highlightActiveLine(),
+    EditorState.allowMultipleSelections.of(true),
+    drawSelection(),
+    rectangularSelection(),
+    crosshairCursor(),
+    createIdeAutocompletion(),
+    Prec.high(
+      keymap.of([
+        { key: 'Mod-b', preventDefault: true, run: toggleInlineMarker('**') },
+        { key: 'Mod-i', preventDefault: true, run: toggleInlineMarker('*') },
+        { key: 'Mod-Shift-s', preventDefault: true, run: toggleInlineMarker('~~') },
+        { key: 'Mod-k', preventDefault: true, run: insertOrWrapLink },
+        { key: 'Mod-`', preventDefault: true, run: toggleInlineMarker('`') },
+        { key: 'Mod-Shift-m', preventDefault: true, run: toggleMathShortcut },
+        { key: 'Alt-ArrowUp', preventDefault: true, run: moveLineUp },
+        { key: 'Alt-ArrowDown', preventDefault: true, run: moveLineDown },
+        { key: 'Mod-Shift-k', preventDefault: true, run: deleteLine },
+        { key: 'Mod-d', preventDefault: true, run: selectNextOccurrence },
+        { key: 'Tab', run: acceptCompletion }
+      ])
+    ),
     keymap.of([
       { key: 'Enter', run: handleMarkdownEnter },
+      ...closeBracketsKeymap,
       ...foldKeymap
     ])
   ]
@@ -162,43 +395,3 @@ export function createEditorThemeExtension(colorScheme: ColorScheme, fontSize: n
     { dark: colorScheme === 'dark' }
   )
 }
-
-export interface IdeQuickInsertItem {
-  id: string
-  label: string
-  title: string
-  snippet: string
-  cursorOffset?: number
-}
-
-export const IDE_QUICK_INSERTS: IdeQuickInsertItem[] = [
-  { id: 'h1', label: 'H1', title: '一级标题', snippet: '# ' },
-  { id: 'h2', label: 'H2', title: '二级标题', snippet: '## ' },
-  { id: 'task', label: '待办', title: '插入待办事项', snippet: '- [ ] ' },
-  {
-    id: 'code',
-    label: '代码块',
-    title: '插入代码块',
-    snippet: '```ts\n\n```',
-    cursorOffset: 6
-  },
-  {
-    id: 'math',
-    label: '公式 $$',
-    title: '插入 LaTeX 公式块',
-    snippet: '$$\nE = mc^2\n$$',
-    cursorOffset: 3
-  },
-  {
-    id: 'mermaid',
-    label: '流程图',
-    title: '插入 Mermaid 流程图',
-    snippet: '```mermaid\nflowchart LR\n  A[输入] --> B[整理] --> C[钉出]\n```'
-  },
-  {
-    id: 'table',
-    label: '表格',
-    title: '插入 Markdown 表格',
-    snippet: '| 列 1 | 列 2 |\n| --- | --- |\n| 内容 | 内容 |'
-  }
-]
