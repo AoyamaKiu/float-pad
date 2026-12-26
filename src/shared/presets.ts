@@ -158,6 +158,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   toggleHotkey: 'Alt+Space',
   relayHotkey: 'Ctrl+Alt+V',
   launchAtStartup: false,
+  unfocusedBlurMode: 'native',
+  unfocusedOpacity: 1,
   mainBounds: {
     width: 780,
     height: 620

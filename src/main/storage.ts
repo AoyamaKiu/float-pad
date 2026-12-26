@@ -229,6 +229,14 @@ function mergeSettings(raw: Partial<AppSettings> | null | undefined): AppSetting
       1,
       Math.min(500, Math.round(source.maxUnlockedImages ?? DEFAULT_SETTINGS.maxUnlockedImages))
     ),
+    unfocusedBlurMode:
+      source.unfocusedBlurMode === 'swca-blur' || source.unfocusedBlurMode === 'swca-acrylic'
+        ? source.unfocusedBlurMode
+        : DEFAULT_SETTINGS.unfocusedBlurMode,
+    unfocusedOpacity:
+      typeof source.unfocusedOpacity === 'number' && Number.isFinite(source.unfocusedOpacity)
+        ? clampNumber(source.unfocusedOpacity, 0.45, 1)
+        : DEFAULT_SETTINGS.unfocusedOpacity,
     mainBounds: {
       width: Math.max(360, Math.round(mergedBounds.width || DEFAULT_SETTINGS.mainBounds.width)),
       height: Math.max(360, Math.round(mergedBounds.height || DEFAULT_SETTINGS.mainBounds.height)),

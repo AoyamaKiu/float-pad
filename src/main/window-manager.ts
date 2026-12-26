@@ -3,15 +3,23 @@ import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import { IPC_CHANNELS } from '@shared/ipc-channels'
 import type {
+  AppSettings,
   GlassMaterial,
   OpenPinCardInput,
   PinCardPayload,
   PinCardUpdatePatch,
   StateSyncPayload,
   ThemeProfile,
-  ToastPayload
+  ToastPayload,
+  UnfocusedBlurMode
 } from '@shared/types'
 import type { FloatPadStorage } from './storage'
+import {
+  applyWin32SwcaBackdrop,
+  clearWin11SystemBackdrop,
+  ensureWin11RoundedCorners,
+  isWin32SwcaAvailable
+} from './win32-backdrop'
 
 const BALL_ORB_SIZE = 56
 const BALL_SIZE = 104
@@ -40,9 +48,28 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 const appliedMaterialByWin = new WeakMap<BrowserWindow, GlassMaterial>()
+const appliedBackdropKeyByWin = new WeakMap<BrowserWindow, string>()
+const swcaActiveByWin = new WeakMap<BrowserWindow, boolean>()
 const appliedOpacityByWin = new WeakMap<BrowserWindow, number>()
 
-function applyGlassMaterial(win: BrowserWindow, material: GlassMaterial, force = false): void {
+interface WindowAppearanceOptions {
+  theme: ThemeProfile | null
+  settings: Pick<AppSettings, 'unfocusedBlurMode' | 'unfocusedOpacity'>
+  focused: boolean
+  isDragging: boolean
+  usesTransparentSurface: boolean
+  force?: boolean
+}
+
+function shouldUseTransparentSwcaSurface(mode: UnfocusedBlurMode): boolean {
+  return (
+    process.platform === 'win32' &&
+    (mode === 'swca-blur' || mode === 'swca-acrylic') &&
+    isWin32SwcaAvailable()
+  )
+}
+
+function applyNativeGlassMaterial(win: BrowserWindow, material: GlassMaterial, force = false): void {
   if (process.platform !== 'win32') return
   if (!force && appliedMaterialByWin.get(win) === material) return
   const candidate = win as BrowserWindow & {
@@ -57,20 +84,35 @@ function applyGlassMaterial(win: BrowserWindow, material: GlassMaterial, force =
   }
 }
 
-function applyWindowThemeAppearance(
-  win: BrowserWindow,
-  theme: ThemeProfile | null,
-  force = false
-): void {
+function getSafeHwndBuffer(win: BrowserWindow): Buffer | null {
+  try {
+    const buf = win.getNativeWindowHandle()
+    return Buffer.isBuffer(buf) && buf.length >= 4 ? buf : null
+  } catch {
+    return null
+  }
+}
+
+function applyWindowThemeAppearance(win: BrowserWindow, opts: WindowAppearanceOptions): void {
+  const { theme, settings, focused, isDragging, usesTransparentSurface, force = false } = opts
   const material: GlassMaterial = theme?.glassMaterial ?? 'acrylic'
   const colorScheme = theme?.colorScheme ?? 'light'
-  const windowOpacity = clamp(
+  const tintColor = theme?.tintColor ?? (colorScheme === 'dark' ? '#0f172a' : '#f8fbff')
+  const themeOpacity = clamp(
     typeof theme?.windowOpacity === 'number' && Number.isFinite(theme.windowOpacity)
       ? theme.windowOpacity
       : 1,
     0.45,
     1
   )
+  const unfocusedOpacity = clamp(
+    typeof settings.unfocusedOpacity === 'number' && Number.isFinite(settings.unfocusedOpacity)
+      ? settings.unfocusedOpacity
+      : 1,
+    0.45,
+    1
+  )
+  const effectiveOpacity = focused ? themeOpacity : Math.min(themeOpacity, unfocusedOpacity)
 
   try {
     if (force || nativeTheme.themeSource !== colorScheme) {
@@ -80,13 +122,65 @@ function applyWindowThemeAppearance(
     // Ignore on platforms/environments where themeSource is unavailable.
   }
 
-  applyGlassMaterial(win, material, force)
+  const hwndBuf = process.platform === 'win32' ? getSafeHwndBuffer(win) : null
+  const wantsSwca =
+    process.platform === 'win32' &&
+    usesTransparentSurface &&
+    material !== 'none' &&
+    (settings.unfocusedBlurMode === 'swca-blur' || settings.unfocusedBlurMode === 'swca-acrylic')
+  const effectiveSwcaMode = wantsSwca
+    ? settings.unfocusedBlurMode === 'swca-acrylic' && !isDragging
+      ? 'acrylic'
+      : 'blur'
+    : 'disabled'
+
+  const backdropKey = [
+    material,
+    usesTransparentSurface ? 'T' : 'O',
+    wantsSwca ? effectiveSwcaMode : 'native',
+    colorScheme,
+    tintColor
+  ].join('|')
+
+  if (force || appliedBackdropKeyByWin.get(win) !== backdropKey) {
+    if (material === 'none') {
+      if (hwndBuf && (swcaActiveByWin.get(win) || usesTransparentSurface)) {
+        applyWin32SwcaBackdrop(hwndBuf, 'disabled', tintColor, colorScheme)
+        clearWin11SystemBackdrop(hwndBuf)
+        swcaActiveByWin.set(win, false)
+      }
+      if (!usesTransparentSurface) {
+        applyNativeGlassMaterial(win, 'none', force)
+      } else if (hwndBuf) {
+        ensureWin11RoundedCorners(hwndBuf)
+      }
+    } else if (wantsSwca && hwndBuf) {
+      if (!usesTransparentSurface) {
+        applyNativeGlassMaterial(win, 'none', force)
+      }
+      clearWin11SystemBackdrop(hwndBuf)
+      const ok = applyWin32SwcaBackdrop(hwndBuf, effectiveSwcaMode, tintColor, colorScheme)
+      ensureWin11RoundedCorners(hwndBuf)
+      swcaActiveByWin.set(win, ok)
+    } else {
+      if (hwndBuf && swcaActiveByWin.get(win)) {
+        applyWin32SwcaBackdrop(hwndBuf, 'disabled', tintColor, colorScheme)
+        swcaActiveByWin.set(win, false)
+      }
+      if (!usesTransparentSurface) {
+        applyNativeGlassMaterial(win, material, force)
+      } else if (hwndBuf) {
+        ensureWin11RoundedCorners(hwndBuf)
+      }
+    }
+    appliedBackdropKeyByWin.set(win, backdropKey)
+  }
 
   try {
     const prevOpacity = appliedOpacityByWin.get(win)
-    if (force || prevOpacity === undefined || Math.abs(prevOpacity - windowOpacity) > 0.001) {
-      win.setOpacity(windowOpacity)
-      appliedOpacityByWin.set(win, windowOpacity)
+    if (force || prevOpacity === undefined || Math.abs(prevOpacity - effectiveOpacity) > 0.001) {
+      win.setOpacity(effectiveOpacity)
+      appliedOpacityByWin.set(win, effectiveOpacity)
     }
   } catch {
     // Ignore if platform does not support window opacity.
@@ -116,6 +210,11 @@ export class WindowManager {
   private readonly pinCards = new Map<string, PinEntry>()
 
   private isQuitting = false
+  private mainFocused = true
+  private mainUsesTransparentSurface = false
+  private isDraggingMain = false
+  private pendingMainWindow: BrowserWindow | null = null
+  private mainWindowGen = 0
   private modalLockCount = 0
   private blurTimer: NodeJS.Timeout | null = null
   private mainBoundsTimer: NodeJS.Timeout | null = null
@@ -206,10 +305,38 @@ export class WindowManager {
     return this.getEffectiveTheme()?.glassMaterial ?? 'acrylic'
   }
 
+  private applyMainAppearance(win: BrowserWindow, force = false, transparentOverride?: boolean): void {
+    const settings = this.storage.getSettings()
+    applyWindowThemeAppearance(win, {
+      theme: this.getEffectiveTheme(),
+      settings,
+      focused: this.mainFocused,
+      isDragging: this.isDraggingMain,
+      usesTransparentSurface: transparentOverride ?? this.mainUsesTransparentSurface,
+      force
+    })
+  }
+
   syncGlassMaterialFromActiveTheme(): void {
+    const settings = this.storage.getSettings()
+    const wantsTransparent = shouldUseTransparentSwcaSurface(settings.unfocusedBlurMode)
     const win = this.getMainWindow()
     if (!win) return
-    applyWindowThemeAppearance(win, this.getEffectiveTheme())
+
+    if (wantsTransparent !== this.mainUsesTransparentSurface) {
+      this.recreateMainWindowForSurfaceMode(wantsTransparent)
+      return
+    }
+
+    // Cancel any stale pending surface recreation if user toggled back to current mode.
+    if (this.pendingMainWindow && !this.pendingMainWindow.isDestroyed()) {
+      const stale = this.pendingMainWindow
+      this.pendingMainWindow = null
+      this.mainWindowGen++
+      stale.destroy()
+    }
+
+    this.applyMainAppearance(win)
     this.syncTopperWindow()
   }
 
@@ -217,7 +344,7 @@ export class WindowManager {
     this.previewThemeDraft = theme
     const win = this.getMainWindow()
     if (win) {
-      applyWindowThemeAppearance(win, this.getEffectiveTheme())
+      this.applyMainAppearance(win)
     }
     this.syncTopperWindow()
     const topper = this.getTopperWindow()
@@ -247,12 +374,11 @@ export class WindowManager {
 
   // -------------------- Main Window --------------------
 
-  createMainWindow(): BrowserWindow {
-    const existing = this.getMainWindow()
-    if (existing) return existing
-
+  private buildMainBrowserWindow(
+    bounds: { x: number; y: number; width: number; height: number },
+    usesTransparentSurface: boolean
+  ): BrowserWindow {
     const settings = this.storage.getSettings()
-    const bounds = this.clampMainBounds(settings.mainBounds)
     const effectiveTheme = this.getEffectiveTheme()
     const initialMaterial = effectiveTheme?.glassMaterial ?? 'acrylic'
 
@@ -266,17 +392,28 @@ export class WindowManager {
       ...bounds,
       minWidth: 360,
       minHeight: 360,
-      // On Windows 11, titleBarStyle: 'hidden' (without titleBarOverlay) keeps native DWM
-      // rounded corners, shadow, edge resize, and live Acrylic/Mica blur with NO titlebar buttons.
+      // On Windows 11:
+      // - 'native' mode uses titleBarStyle: 'hidden' + backgroundMaterial for genuine DWM Acrylic/Mica.
+      // - 'swca-*' modes require a transparent swapchain (verified on Win11 26H2 Build 26300);
+      //   frame: false + transparent: true + thickFrame: true + DWMWCP_ROUND keeps native rounded
+      //   corners, drop shadow, edge resize, and live frosted blur while unfocused.
       ...(process.platform === 'win32'
-        ? {
-            titleBarStyle: 'hidden' as const,
-            backgroundMaterial: initialMaterial
-          }
+        ? usesTransparentSurface
+          ? {
+              frame: false,
+              transparent: true,
+              thickFrame: true,
+              hasShadow: true
+            }
+          : {
+              titleBarStyle: 'hidden' as const,
+              transparent: false,
+              backgroundMaterial: initialMaterial
+            }
         : {
-            frame: false
+            frame: false,
+            transparent: false
           }),
-      transparent: false,
       backgroundColor: '#00000000',
       show: false,
       alwaysOnTop: settings.pinned,
@@ -289,51 +426,88 @@ export class WindowManager {
       }
     })
 
-    applyWindowThemeAppearance(win, effectiveTheme, true)
     attachSafeNavigationGuards(win)
+    return win
+  }
 
-    win.once('ready-to-show', () => {
-      if (!win.isDestroyed()) {
-        applyWindowThemeAppearance(win, this.getEffectiveTheme(), true)
-        win.show()
-        this.syncTopperWindow()
-      }
-    })
-
+  private attachMainWindowListeners(win: BrowserWindow, usesTransparentSurface: boolean): void {
     if (process.platform === 'win32') {
       // WM_WINDOWPOSCHANGED keeps the owned topper overlay frame-locked during native drags/resizes.
       win.hookWindowMessage(0x0047, () => {
+        if (this.mainWindow !== win) return
         this.syncTopperWindow()
+      })
+      // Step down SWCA acrylic -> blur during active drag/resize to eliminate Win11 compositor lag.
+      win.hookWindowMessage(0x0231, () => {
+        if (this.mainWindow !== win) return
+        this.isDraggingMain = true
+        if (usesTransparentSurface && this.storage.getSettings().unfocusedBlurMode === 'swca-acrylic') {
+          this.applyMainAppearance(win)
+        }
+      })
+      win.hookWindowMessage(0x0232, () => {
+        if (this.mainWindow !== win) return
+        this.isDraggingMain = false
+        if (usesTransparentSurface && this.storage.getSettings().unfocusedBlurMode === 'swca-acrylic') {
+          this.applyMainAppearance(win)
+        }
       })
     }
 
     win.on('resize', () => {
+      if (this.mainWindow !== win) return
       this.scheduleSaveMainBounds()
       this.syncTopperWindow()
     })
     win.on('move', () => {
+      if (this.mainWindow !== win) return
       this.scheduleSaveMainBounds()
       this.syncTopperWindow()
     })
-    win.on('show', () => this.syncTopperWindow())
-    win.on('hide', () => this.syncTopperWindow())
-    win.on('minimize', () => this.syncTopperWindow())
-    win.on('restore', () => this.syncTopperWindow())
-    win.on('maximize', () => this.syncTopperWindow())
-    win.on('unmaximize', () => this.syncTopperWindow())
+    win.on('show', () => {
+      if (this.mainWindow !== win) return
+      this.syncTopperWindow()
+    })
+    win.on('hide', () => {
+      if (this.mainWindow !== win) return
+      this.syncTopperWindow()
+    })
+    win.on('minimize', () => {
+      if (this.mainWindow !== win) return
+      this.syncTopperWindow()
+    })
+    win.on('restore', () => {
+      if (this.mainWindow !== win) return
+      this.syncTopperWindow()
+    })
+    win.on('maximize', () => {
+      if (this.mainWindow !== win) return
+      this.syncTopperWindow()
+    })
+    win.on('unmaximize', () => {
+      if (this.mainWindow !== win) return
+      this.syncTopperWindow()
+    })
 
     win.on('blur', () => {
+      if (this.mainWindow !== win) return
+      this.mainFocused = false
+      this.applyMainAppearance(win)
       this.scheduleSmartBlurCollapse()
     })
 
     win.on('focus', () => {
+      if (this.mainWindow !== win) return
+      this.mainFocused = true
       if (this.blurTimer) {
         clearTimeout(this.blurTimer)
         this.blurTimer = null
       }
+      this.applyMainAppearance(win)
     })
 
     win.on('close', (event) => {
+      if (this.mainWindow !== win) return
       if (!this.isQuitting) {
         event.preventDefault()
         this.collapseToBall()
@@ -341,13 +515,115 @@ export class WindowManager {
     })
 
     win.on('closed', () => {
+      if (this.mainWindow !== win) return
       this.destroyTopperWindow()
       this.mainWindow = null
     })
+  }
+
+  createMainWindow(): BrowserWindow {
+    const existing = this.getMainWindow()
+    if (existing) return existing
+
+    const settings = this.storage.getSettings()
+    const bounds = this.clampMainBounds(settings.mainBounds)
+    const usesTransparentSurface = shouldUseTransparentSwcaSurface(settings.unfocusedBlurMode)
+    const win = this.buildMainBrowserWindow(bounds, usesTransparentSurface)
 
     this.mainWindow = win
+    this.mainUsesTransparentSurface = usesTransparentSurface
+    this.mainFocused = true
+    this.isDraggingMain = false
+    this.applyMainAppearance(win, true, usesTransparentSurface)
+    this.attachMainWindowListeners(win, usesTransparentSurface)
+
+    win.once('ready-to-show', () => {
+      if (this.mainWindow !== win || win.isDestroyed()) return
+      this.applyMainAppearance(win, true, usesTransparentSurface)
+      win.show()
+      this.mainFocused = win.isFocused()
+      this.applyMainAppearance(win)
+      this.syncTopperWindow()
+    })
+
     this.loadRendererEntry(win, 'index.html')
     return win
+  }
+
+  private recreateMainWindowForSurfaceMode(usesTransparentSurface: boolean): void {
+    const oldWin = this.getMainWindow()
+    if (!oldWin) {
+      this.createMainWindow()
+      return
+    }
+
+    if (this.pendingMainWindow && !this.pendingMainWindow.isDestroyed()) {
+      this.pendingMainWindow.destroy()
+      this.pendingMainWindow = null
+    }
+
+    // Destroying the old renderer skips React's unmount cleanup for ThemeStudioModal,
+    // which would otherwise leave previewThemeDraft stuck non-null and shadow activeThemeId.
+    this.previewThemeDraft = null
+
+    const gen = ++this.mainWindowGen
+    const wasMaximized = oldWin.isMaximized()
+    const wasVisible = oldWin.isVisible() && !oldWin.isMinimized()
+    const wasFocused = oldWin.isFocused()
+    const bounds = wasMaximized
+      ? this.clampMainBounds(this.storage.getSettings().mainBounds)
+      : oldWin.getBounds()
+
+    const nextWin = this.buildMainBrowserWindow(bounds, usesTransparentSurface)
+    this.pendingMainWindow = nextWin
+
+    this.applyMainAppearance(nextWin, true, usesTransparentSurface)
+
+    nextWin.once('ready-to-show', () => {
+      if (this.pendingMainWindow !== nextWin || this.mainWindowGen !== gen || nextWin.isDestroyed()) {
+        if (!nextWin.isDestroyed()) nextWin.destroy()
+        return
+      }
+      this.pendingMainWindow = null
+
+      const prevWin = this.getMainWindow()
+      this.previewThemeDraft = null
+      this.destroyTopperWindow()
+
+      this.mainWindow = nextWin
+      this.mainUsesTransparentSurface = usesTransparentSurface
+      this.isDraggingMain = false
+      this.mainFocused = wasFocused
+      this.attachMainWindowListeners(nextWin, usesTransparentSurface)
+      this.applyMainAppearance(nextWin, true, usesTransparentSurface)
+
+      if (wasMaximized) {
+        nextWin.maximize()
+      }
+      if (wasVisible) {
+        if (wasFocused) {
+          nextWin.show()
+          nextWin.focus()
+        } else {
+          nextWin.showInactive()
+        }
+      }
+      this.mainFocused = nextWin.isFocused()
+      this.applyMainAppearance(nextWin)
+      this.syncTopperWindow()
+
+      if (prevWin && prevWin !== nextWin && !prevWin.isDestroyed()) {
+        prevWin.destroy()
+      }
+    })
+
+    nextWin.on('closed', () => {
+      if (this.pendingMainWindow === nextWin) {
+        this.pendingMainWindow = null
+      }
+    })
+
+    this.loadRendererEntry(nextWin, 'index.html')
   }
 
   // -------------------- Topper Sticker Overlay --------------------
@@ -1008,6 +1284,10 @@ export class WindowManager {
     }
     this.pinCards.clear()
     this.destroyTopperWindow()
+    if (this.pendingMainWindow && !this.pendingMainWindow.isDestroyed()) {
+      this.pendingMainWindow.destroy()
+      this.pendingMainWindow = null
+    }
     const ball = this.getBallWindow()
     if (ball) ball.destroy()
     const main = this.getMainWindow()

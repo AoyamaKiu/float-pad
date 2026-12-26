@@ -571,7 +571,13 @@ function registerIpcHandlers(
     if (typeof patch.pinned === 'boolean' && patch.pinned !== prev.pinned) {
       windowManager.syncPinnedFromSettings(updated.pinned)
     }
-    if (typeof patch.activeThemeId === 'string' && patch.activeThemeId !== prev.activeThemeId) {
+    if (
+      (typeof patch.activeThemeId === 'string' && patch.activeThemeId !== prev.activeThemeId) ||
+      (typeof patch.unfocusedBlurMode === 'string' &&
+        patch.unfocusedBlurMode !== prev.unfocusedBlurMode) ||
+      (typeof patch.unfocusedOpacity === 'number' &&
+        patch.unfocusedOpacity !== prev.unfocusedOpacity)
+    ) {
       windowManager.syncGlassMaterialFromActiveTheme()
     }
     if (

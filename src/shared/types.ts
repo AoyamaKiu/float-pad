@@ -10,6 +10,8 @@ export type ColorScheme = 'light' | 'dark'
 
 export type GlassMaterial = 'acrylic' | 'mica' | 'none'
 
+export type UnfocusedBlurMode = 'native' | 'swca-blur' | 'swca-acrylic'
+
 export type ThemeAssetKind = 'wallpaper' | 'header-sticker' | 'ball-avatar' | 'empty-state'
 
 export type ToastLevel = 'info' | 'success' | 'warning' | 'error'
@@ -106,6 +108,8 @@ export interface AppSettings {
   toggleHotkey: string
   relayHotkey: string
   launchAtStartup: boolean
+  unfocusedBlurMode: UnfocusedBlurMode
+  unfocusedOpacity: number
   mainBounds: WindowBounds
   ballPosition: Point2D | null
 }
