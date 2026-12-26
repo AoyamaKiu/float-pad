@@ -220,13 +220,17 @@ function mergeSettings(raw: Partial<AppSettings> | null | undefined): AppSetting
   return {
     ...DEFAULT_SETTINGS,
     ...source,
+    markdownToolsOpen:
+      typeof source.markdownToolsOpen === 'boolean'
+        ? source.markdownToolsOpen
+        : DEFAULT_SETTINGS.markdownToolsOpen,
     fontSize: clampNumber(source.fontSize ?? DEFAULT_SETTINGS.fontSize, 10, 32),
     maxUnlockedImages: Math.max(
       1,
       Math.min(500, Math.round(source.maxUnlockedImages ?? DEFAULT_SETTINGS.maxUnlockedImages))
     ),
     mainBounds: {
-      width: Math.max(420, Math.round(mergedBounds.width || DEFAULT_SETTINGS.mainBounds.width)),
+      width: Math.max(360, Math.round(mergedBounds.width || DEFAULT_SETTINGS.mainBounds.width)),
       height: Math.max(360, Math.round(mergedBounds.height || DEFAULT_SETTINGS.mainBounds.height)),
       ...(typeof mergedBounds.x === 'number' && Number.isFinite(mergedBounds.x)
         ? { x: Math.round(mergedBounds.x) }

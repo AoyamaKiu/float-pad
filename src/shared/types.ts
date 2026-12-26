@@ -96,6 +96,7 @@ export interface AppSettings {
   activeThemeId: string
   pinned: boolean
   ideMode: boolean
+  markdownToolsOpen: boolean
   viewMode: EditorViewMode
   fontSize: number
   wordWrap: boolean

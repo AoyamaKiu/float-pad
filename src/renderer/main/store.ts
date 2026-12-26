@@ -1023,7 +1023,10 @@ export const useFloatPadStore = create<FloatPadStoreState>((set, get) => {
       const order: EditorViewMode[] = ['source', 'split', 'preview']
       const idx = order.indexOf(get().settings.viewMode)
       const next = order[(idx + 1) % order.length]
-      await get().updateSettings({ viewMode: next })
+      await get().updateSettings({
+        viewMode: next,
+        markdownToolsOpen: true
+      })
     },
 
     async toggleWindowPinned(): Promise<void> {

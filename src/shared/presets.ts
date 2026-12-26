@@ -148,6 +148,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   activeThemeId: DEFAULT_THEME_ID,
   pinned: true,
   ideMode: false,
+  markdownToolsOpen: true,
   viewMode: 'split',
   fontSize: 14,
   wordWrap: true,

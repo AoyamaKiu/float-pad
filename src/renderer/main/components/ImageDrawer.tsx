@@ -90,7 +90,8 @@ export function ImageDrawer(props: ImageDrawerProps): React.JSX.Element {
             title={open ? '收起剪贴板图片抽屉' : '展开剪贴板图片抽屉'}
           >
             <ImageIcon size={13} />
-            <span>剪贴板图片</span>
+            <span className="fp-drawer-label-full">剪贴板图片</span>
+            <span className="fp-drawer-label-short">图片</span>
             <span className="fp-count-pill">{media.length}</span>
             {open ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
           </button>
@@ -115,20 +116,20 @@ export function ImageDrawer(props: ImageDrawerProps): React.JSX.Element {
             type="button"
             className="fp-drawer-action-btn"
             onClick={props.onCaptureClipboard}
-            title="从当前系统剪贴板捕获图片"
+            title="粘贴剪贴板图片"
           >
-            <ClipboardPaste size={12} />
-            <span>粘贴剪贴板</span>
+            <ClipboardPaste size={13} />
+            <span className="fp-drawer-action-label">粘贴剪贴板</span>
           </button>
 
           <button
             type="button"
             className="fp-drawer-action-btn"
             onClick={() => fileInputRef.current?.click()}
-            title="从本地选择图片导入"
+            title="导入本地图片"
           >
-            <ImagePlus size={12} />
-            <span>导入图片</span>
+            <ImagePlus size={13} />
+            <span className="fp-drawer-action-label">导入图片</span>
           </button>
 
           <button
@@ -138,8 +139,8 @@ export function ImageDrawer(props: ImageDrawerProps): React.JSX.Element {
             onClick={props.onClearUnlocked}
             title="清空未锁定且未被正文引用的图片"
           >
-            <Trash2 size={12} />
-            <span>清空未锁定</span>
+            <Trash2 size={13} />
+            <span className="fp-drawer-action-label">清空未锁定</span>
           </button>
 
           <input

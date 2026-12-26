@@ -334,6 +334,7 @@ export function App(): React.JSX.Element {
               activeNoteId={activeNote?.id ?? null}
               viewMode={settings.viewMode}
               ideMode={settings.ideMode}
+              markdownToolsOpen={settings.markdownToolsOpen !== false}
               windowPinned={settings.pinned}
               trashCount={trash.length}
               saveStatus={saveStatus}
@@ -345,6 +346,11 @@ export function App(): React.JSX.Element {
               onReorderNotes={(ids) => void store.getState().reorderNotes(ids)}
               onChangeViewMode={(mode) => void store.getState().updateSettings({ viewMode: mode })}
               onToggleIdeMode={() => void store.getState().updateSettings({ ideMode: !settings.ideMode })}
+              onToggleMarkdownTools={() =>
+                void store.getState().updateSettings({
+                  markdownToolsOpen: settings.markdownToolsOpen === false
+                })
+              }
               onApplyCleanAction={handleApplyCleanAction}
               onCopyPlainText={handleCopyPlainText}
               onCopyMarkdown={handleCopyMarkdown}
@@ -363,8 +369,8 @@ export function App(): React.JSX.Element {
                 <EditorWorkspace
                   ref={editorRef}
                   note={activeNote}
-                  viewMode={settings.viewMode}
-                  ideMode={settings.ideMode}
+                  viewMode={settings.markdownToolsOpen !== false ? settings.viewMode : 'source'}
+                  ideMode={settings.markdownToolsOpen !== false ? settings.ideMode : false}
                   fontSize={settings.fontSize}
                   wordWrap={settings.wordWrap}
                   colorScheme={activeTheme.colorScheme}
