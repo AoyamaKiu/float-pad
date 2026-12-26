@@ -55,6 +55,7 @@ const api: FloatPadApi = {
   pickThemeAsset: (kind) => ipcRenderer.invoke(IPC_CHANNELS.THEMES_PICK_ASSET, kind),
   exportThemeJson: (themeId) => ipcRenderer.invoke(IPC_CHANNELS.THEMES_EXPORT_JSON, themeId),
   importThemeJson: () => ipcRenderer.invoke(IPC_CHANNELS.THEMES_IMPORT_JSON),
+  previewThemeDraft: (theme) => ipcRenderer.invoke(IPC_CHANNELS.THEMES_PREVIEW_DRAFT, theme),
 
   // Settings & Backup
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),

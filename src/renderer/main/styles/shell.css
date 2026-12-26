@@ -128,36 +128,6 @@ select {
   min-height: 0;
 }
 
-/* Header Peek Sticker Stage — resting naturally on the 42px header ledge */
-.fp-sticker-stage {
-  position: absolute;
-  top: 0;
-  right: 422px;
-  height: 42px;
-  z-index: 31;
-  pointer-events: none;
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-}
-
-.fp-sticker-peek-img {
-  display: block;
-  height: 40px;
-  width: auto;
-  object-fit: contain;
-  transform-origin: bottom center;
-  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.1));
-  user-select: none;
-  pointer-events: none;
-}
-
-@media (max-width: 560px) {
-  .fp-sticker-stage {
-    display: none;
-  }
-}
-
 /* Unified Bottom-Right Quote Avatar + Status Capsule */
 .fp-bottom-right-bar {
   position: absolute;

@@ -12,7 +12,7 @@ RESOURCES_DIR = REPO_ROOT / "resources"
 
 STICKER_SPECS = [
     ("kiu_badge.png", "kiu_badge.webp", 160, 160, 86),
-    ("kiu_peek.png", "kiu_peek.webp", 480, 220, 86),
+    ("kiu_peek.png", "kiu_peek.webp", 640, 400, 86),
     ("kiu_empty_img.png", "kiu_empty_img.webp", 480, 260, 84),
 ]
 

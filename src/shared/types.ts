@@ -210,6 +210,7 @@ export interface StateSyncPayload {
   settings?: AppSettings
   activeNoteId?: string | null
   pinCards?: PinCardPayload[]
+  previewTheme?: ThemeProfile | null
   reason?: string
 }
 
@@ -268,6 +269,7 @@ export interface FloatPadApi {
   pickThemeAsset(kind: ThemeAssetKind): Promise<PickThemeAssetResult | null>
   exportThemeJson(themeId: string): Promise<DialogExportResult>
   importThemeJson(): Promise<ImportThemeResult>
+  previewThemeDraft(theme: ThemeProfile | null): Promise<void>
 
   // Settings & Backup
   getSettings(): Promise<AppSettings>

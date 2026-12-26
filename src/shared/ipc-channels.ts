@@ -36,6 +36,7 @@ export const IPC_CHANNELS = {
   THEMES_PICK_ASSET: 'themes:pick-asset',
   THEMES_EXPORT_JSON: 'themes:export-json',
   THEMES_IMPORT_JSON: 'themes:import-json',
+  THEMES_PREVIEW_DRAFT: 'themes:preview-draft',
 
   // Settings & Backup
   SETTINGS_GET: 'settings:get',

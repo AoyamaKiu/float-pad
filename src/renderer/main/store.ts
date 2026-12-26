@@ -333,11 +333,18 @@ export const useFloatPadStore = create<FloatPadStoreState>((set, get) => {
     },
 
     setThemeStudioOpen(open: boolean): void {
-      set({ themeStudioOpen: open, previewThemeDraft: open ? get().previewThemeDraft : null })
+      const nextDraft = open ? get().previewThemeDraft : null
+      set({ themeStudioOpen: open, previewThemeDraft: nextDraft })
+      if (!open && hasElectronApi()) {
+        void window.floatpad.previewThemeDraft(null)
+      }
     },
 
     setPreviewThemeDraft(draft: ThemeProfile | null): void {
       set({ previewThemeDraft: draft })
+      if (hasElectronApi()) {
+        void window.floatpad.previewThemeDraft(draft)
+      }
     },
 
     openSettingsModal(tab: SettingsModalTab = 'trash'): void {

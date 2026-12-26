@@ -53,7 +53,8 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, 'src/renderer/index.html'),
           ball: resolve(__dirname, 'src/renderer/ball.html'),
-          pin: resolve(__dirname, 'src/renderer/pin.html')
+          pin: resolve(__dirname, 'src/renderer/pin.html'),
+          topper: resolve(__dirname, 'src/renderer/topper.html')
         }
       }
     }

@@ -358,6 +358,7 @@ function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.THEMES_SET_ACTIVE, async (_event, themeId: string) => {
     const settings = await storage.setActiveTheme(themeId)
     windowManager.syncGlassMaterialFromActiveTheme()
+    windowManager.syncTopperWindow()
     windowManager.broadcastStateSync({ settings, reason: 'theme-changed' })
     return settings
   })
@@ -365,6 +366,7 @@ function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.THEMES_SAVE, async (_event, theme: ThemeProfile) => {
     const saved = await storage.saveTheme(theme)
     windowManager.syncGlassMaterialFromActiveTheme()
+    windowManager.syncTopperWindow()
     windowManager.broadcastStateSync({ themes: storage.listThemes(), reason: 'theme-saved' })
     return saved
   })
@@ -373,8 +375,13 @@ function registerIpcHandlers(
     const themes = await storage.deleteTheme(themeId)
     const settings = storage.getSettings()
     windowManager.syncGlassMaterialFromActiveTheme()
+    windowManager.syncTopperWindow()
     windowManager.broadcastStateSync({ themes, settings, reason: 'theme-deleted' })
     return themes
+  })
+
+  ipcMain.handle(IPC_CHANNELS.THEMES_PREVIEW_DRAFT, (_event, theme: ThemeProfile | null) => {
+    windowManager.setPreviewThemeDraft(theme)
   })
 
   ipcMain.handle(IPC_CHANNELS.THEMES_PICK_ASSET, async (_event, kind: ThemeAssetKind) => {
@@ -537,6 +544,7 @@ function registerIpcHandlers(
         const updatedSettings = storage.getSettings()
         windowManager.syncPinnedFromSettings(updatedSettings.pinned)
         windowManager.syncGlassMaterialFromActiveTheme()
+        windowManager.syncTopperWindow()
         clipboardService.syncWatcherState(updatedSettings.autoCaptureClipboardImages)
         hotkeyTray.registerHotkeys(updatedSettings.toggleHotkey, updatedSettings.relayHotkey)
         hotkeyTray.refreshTrayMenu()

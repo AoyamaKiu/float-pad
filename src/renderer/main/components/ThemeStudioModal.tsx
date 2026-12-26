@@ -636,8 +636,8 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
                 <input
                   type="range"
                   className="fp-range"
-                  min={-180}
-                  max={180}
+                  min={-360}
+                  max={360}
                   step={2}
                   value={draft.sticker.headerOffsetX}
                   onChange={(e) => patchSticker({ headerOffsetX: Number(e.target.value) })}

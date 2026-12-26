@@ -8,6 +8,7 @@ import type {
   PinCardPayload,
   PinCardUpdatePatch,
   StateSyncPayload,
+  ThemeProfile,
   ToastPayload
 } from '@shared/types'
 import type { FloatPadStorage } from './storage'
@@ -17,6 +18,8 @@ const BALL_DOCK_THRESHOLD = 16
 const BALL_PEEK_VISIBLE = 28
 const BLUR_COLLAPSE_DELAY_MS = 160
 const BOUNDS_SAVE_DEBOUNCE_MS = 400
+const TOPPER_HEIGHT = 250
+const TOPPER_OVERLAP_PX = 14
 
 interface PinEntry {
   win: BrowserWindow
@@ -62,6 +65,9 @@ export class WindowManager {
   private readonly rendererDir: string
 
   private mainWindow: BrowserWindow | null = null
+  private topperWindow: BrowserWindow | null = null
+  private topperReady = false
+  private previewThemeDraft: ThemeProfile | null = null
   private ballWindow: BrowserWindow | null = null
   private readonly pinCards = new Map<string, PinEntry>()
 
@@ -138,20 +144,41 @@ export class WindowManager {
     return this.mainWindow && !this.mainWindow.isDestroyed() ? this.mainWindow : null
   }
 
+  getTopperWindow(): BrowserWindow | null {
+    return this.topperWindow && !this.topperWindow.isDestroyed() ? this.topperWindow : null
+  }
+
   getBallWindow(): BrowserWindow | null {
     return this.ballWindow && !this.ballWindow.isDestroyed() ? this.ballWindow : null
   }
 
-  getActiveThemeGlassMaterial(): GlassMaterial {
+  private getEffectiveTheme(): ThemeProfile | null {
+    if (this.previewThemeDraft) return this.previewThemeDraft
     const settings = this.storage.getSettings()
-    const theme = this.storage.getThemeById(settings.activeThemeId)
-    return theme?.glassMaterial ?? 'acrylic'
+    return this.storage.getThemeById(settings.activeThemeId) ?? this.storage.listThemes()[0] ?? null
+  }
+
+  getActiveThemeGlassMaterial(): GlassMaterial {
+    return this.getEffectiveTheme()?.glassMaterial ?? 'acrylic'
   }
 
   syncGlassMaterialFromActiveTheme(): void {
     const win = this.getMainWindow()
     if (!win) return
     applyGlassMaterial(win, this.getActiveThemeGlassMaterial())
+    this.syncTopperWindow()
+  }
+
+  setPreviewThemeDraft(theme: ThemeProfile | null): void {
+    this.previewThemeDraft = theme
+    this.syncTopperWindow()
+    const topper = this.getTopperWindow()
+    if (topper && !topper.webContents.isDestroyed()) {
+      topper.webContents.send(IPC_CHANNELS.EVENT_STATE_SYNC, {
+        previewTheme: theme,
+        reason: 'theme-preview-draft'
+      } satisfies StateSyncPayload)
+    }
   }
 
   /**
@@ -203,11 +230,31 @@ export class WindowManager {
     win.once('ready-to-show', () => {
       if (!win.isDestroyed()) {
         win.show()
+        this.syncTopperWindow()
       }
     })
 
-    win.on('resize', () => this.scheduleSaveMainBounds())
-    win.on('move', () => this.scheduleSaveMainBounds())
+    if (process.platform === 'win32') {
+      // WM_WINDOWPOSCHANGED keeps the owned topper overlay frame-locked during native drags/resizes.
+      win.hookWindowMessage(0x0047, () => {
+        this.syncTopperWindow()
+      })
+    }
+
+    win.on('resize', () => {
+      this.scheduleSaveMainBounds()
+      this.syncTopperWindow()
+    })
+    win.on('move', () => {
+      this.scheduleSaveMainBounds()
+      this.syncTopperWindow()
+    })
+    win.on('show', () => this.syncTopperWindow())
+    win.on('hide', () => this.syncTopperWindow())
+    win.on('minimize', () => this.syncTopperWindow())
+    win.on('restore', () => this.syncTopperWindow())
+    win.on('maximize', () => this.syncTopperWindow())
+    win.on('unmaximize', () => this.syncTopperWindow())
 
     win.on('blur', () => {
       this.scheduleSmartBlurCollapse()
@@ -228,6 +275,7 @@ export class WindowManager {
     })
 
     win.on('closed', () => {
+      this.destroyTopperWindow()
       this.mainWindow = null
     })
 
@@ -236,9 +284,127 @@ export class WindowManager {
     return win
   }
 
+  // -------------------- Topper Sticker Overlay --------------------
+
+  private ensureTopperWindow(mainWin: BrowserWindow): BrowserWindow {
+    const existing = this.getTopperWindow()
+    if (existing) return existing
+
+    const b = mainWin.getBounds()
+    const win = new BrowserWindow({
+      x: b.x,
+      y: b.y - (TOPPER_HEIGHT - TOPPER_OVERLAP_PX),
+      width: b.width,
+      height: TOPPER_HEIGHT,
+      parent: mainWin,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      hasShadow: false,
+      skipTaskbar: true,
+      focusable: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      show: false,
+      webPreferences: {
+        preload: this.preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false
+      }
+    })
+
+    win.setIgnoreMouseEvents(true)
+    attachSafeNavigationGuards(win)
+    this.topperReady = false
+
+    win.once('ready-to-show', () => {
+      if (win.isDestroyed()) return
+      this.topperReady = true
+      if (this.previewThemeDraft && !win.webContents.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.EVENT_STATE_SYNC, {
+          previewTheme: this.previewThemeDraft,
+          reason: 'theme-preview-draft'
+        } satisfies StateSyncPayload)
+      }
+      this.syncTopperWindow()
+    })
+
+    win.on('closed', () => {
+      this.topperWindow = null
+      this.topperReady = false
+    })
+
+    this.topperWindow = win
+    this.loadRendererEntry(win, 'topper.html')
+    return win
+  }
+
+  syncTopperWindow(): void {
+    if (this.isQuitting) {
+      const existing = this.getTopperWindow()
+      if (existing && existing.isVisible()) {
+        existing.hide()
+      }
+      return
+    }
+
+    const mainWin = this.getMainWindow()
+    const effectiveTheme = this.getEffectiveTheme()
+    const hasSticker = Boolean(
+      effectiveTheme?.sticker.enabled && effectiveTheme.sticker.headerStickerUrl
+    )
+    const shouldShow =
+      Boolean(mainWin) &&
+      mainWin!.isVisible() &&
+      !mainWin!.isMinimized() &&
+      !mainWin!.isMaximized() &&
+      hasSticker
+
+    if (!shouldShow || !mainWin) {
+      const existing = this.getTopperWindow()
+      if (existing && existing.isVisible()) {
+        existing.hide()
+      }
+      return
+    }
+
+    const topper = this.ensureTopperWindow(mainWin)
+    const b = mainWin.getBounds()
+    const target = {
+      x: b.x,
+      y: b.y - (TOPPER_HEIGHT - TOPPER_OVERLAP_PX),
+      width: b.width,
+      height: TOPPER_HEIGHT
+    }
+    const cur = topper.getBounds()
+    if (
+      cur.x !== target.x ||
+      cur.y !== target.y ||
+      cur.width !== target.width ||
+      cur.height !== target.height
+    ) {
+      topper.setBounds(target)
+    }
+    if (this.topperReady && !topper.isVisible()) {
+      topper.showInactive()
+    }
+  }
+
+  private destroyTopperWindow(): void {
+    const topper = this.getTopperWindow()
+    this.topperWindow = null
+    this.topperReady = false
+    if (topper && !topper.isDestroyed()) {
+      topper.destroy()
+    }
+  }
+
   private clampMainBounds(bounds: { x?: number; y?: number; width: number; height: number }): {
-    x?: number
-    y?: number
+    x: number
+    y: number
     width: number
     height: number
   } {
@@ -259,7 +425,9 @@ export class WindowManager {
       return { x, y, width, height }
     }
 
-    return { width, height }
+    const x = Math.round(primary.x + (primary.width - width) / 2)
+    const y = Math.max(primary.y + 136, Math.round(primary.y + (primary.height - height) / 2 + 32))
+    return { x, y, width, height }
   }
 
   private scheduleSaveMainBounds(): void {
@@ -331,7 +499,7 @@ export class WindowManager {
     const width = 780
     const height = 620
     const x = Math.round(area.x + (area.width - width) / 2)
-    const y = Math.round(area.y + (area.height - height) / 2)
+    const y = Math.max(area.y + 136, Math.round(area.y + (area.height - height) / 2 + 32))
 
     const main = this.getMainWindow()
     if (main) {
@@ -339,6 +507,7 @@ export class WindowManager {
       main.setBounds({ x, y, width, height })
       main.show()
       main.focus()
+      this.syncTopperWindow()
     }
 
     this.dockEdge = null
@@ -438,6 +607,10 @@ export class WindowManager {
   }
 
   collapseToBall(): void {
+    const topper = this.getTopperWindow()
+    if (topper && topper.isVisible()) {
+      topper.hide()
+    }
     const main = this.getMainWindow()
     if (main) {
       main.hide()
@@ -455,6 +628,7 @@ export class WindowManager {
     if (main.isMinimized()) main.restore()
     main.show()
     main.focus()
+    this.syncTopperWindow()
   }
 
   togglePanelAndBall(): void {
@@ -725,8 +899,10 @@ export class WindowManager {
   broadcastStateSync(payload: StateSyncPayload): void {
     const targets: BrowserWindow[] = []
     const main = this.getMainWindow()
+    const topper = this.getTopperWindow()
     const ball = this.getBallWindow()
     if (main) targets.push(main)
+    if (topper) targets.push(topper)
     if (ball) targets.push(ball)
     for (const entry of this.pinCards.values()) {
       if (!entry.win.isDestroyed()) {
@@ -763,6 +939,7 @@ export class WindowManager {
       }
     }
     this.pinCards.clear()
+    this.destroyTopperWindow()
     const ball = this.getBallWindow()
     if (ball) ball.destroy()
     const main = this.getMainWindow()

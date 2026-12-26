@@ -292,7 +292,6 @@ export function App(): React.JSX.Element {
     [store]
   )
 
-  const showHeaderSticker = activeTheme.sticker.enabled && Boolean(activeTheme.sticker.headerStickerUrl)
   const quotes = activeTheme.sticker.enabled ? activeTheme.sticker.quotes : []
   const currentQuote = quotes.length > 0 ? quotes[quoteIndex % quotes.length] : ''
 
@@ -357,21 +356,6 @@ export function App(): React.JSX.Element {
               onToggleWindowPin={() => void store.getState().toggleWindowPinned()}
               onCollapseToBall={() => void store.getState().collapseToBall()}
             />
-
-            {/* Header Peek Sticker Stage */}
-            {showHeaderSticker && (
-              <div className="fp-sticker-stage" aria-hidden="true">
-                <img
-                  src={activeTheme.sticker.headerStickerUrl}
-                  alt=""
-                  className="fp-sticker-peek-img"
-                  draggable={false}
-                  style={{
-                    transform: `translate(${activeTheme.sticker.headerOffsetX}px, ${activeTheme.sticker.headerOffsetY}px) scale(${activeTheme.sticker.headerScale})`
-                  }}
-                />
-              </div>
-            )}
 
             {/* Zone 2: Editor Workspace + Floating Status Capsule */}
             <main className="fp-workspace">
