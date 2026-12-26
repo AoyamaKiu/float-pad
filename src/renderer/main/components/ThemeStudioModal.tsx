@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import {
   CopyPlus,
   Download,
+  Eye,
+  EyeOff,
   Image as ImageIcon,
   Layers,
   Palette,
@@ -12,13 +14,23 @@ import {
   Upload,
   X
 } from 'lucide-react'
+import { DEFAULT_WALLPAPER_TRANSFORM } from '@shared/presets'
+import {
+  ANCHOR_COORDS,
+  computeWallpaperRenderStyles,
+  normalizeWallpaperTransform
+} from '@shared/wallpaper-style'
 import type {
   AppSettings,
   ColorScheme,
   GlassMaterial,
   ThemeAssetKind,
   ThemeProfile,
-  UnfocusedBlurMode
+  UnfocusedBlurMode,
+  WallpaperAnchor,
+  WallpaperEdgeMode,
+  WallpaperFit,
+  WallpaperTransform
 } from '@shared/types'
 
 export interface ThemeStudioModalProps {
@@ -40,11 +52,50 @@ export interface ThemeStudioModalProps {
 function cloneTheme(theme: ThemeProfile): ThemeProfile {
   return {
     ...theme,
+    wallpaperTransform: normalizeWallpaperTransform(theme.wallpaperTransform),
     sticker: {
       ...theme.sticker,
       quotes: [...theme.sticker.quotes]
     }
   }
+}
+
+type PreviewAspectMode = 'current' | 'narrow' | 'wide'
+
+const WALLPAPER_FIT_OPTIONS: Array<{ value: WallpaperFit; label: string; desc: string }> = [
+  { value: 'cover', label: '铺满裁切', desc: '填满窗口区域，自动裁切多余边缘' },
+  { value: 'contain', label: '完整显示', desc: '完整呈现整张壁纸，按比例保留全部画面' },
+  { value: 'fit-height', label: '按高适配', desc: '贴合窗口高度，宽度按比例自然伸展' },
+  { value: 'fit-width', label: '按宽适配', desc: '贴合窗口宽度，高度按比例自然伸展' }
+]
+
+const WALLPAPER_ANCHOR_GRID: WallpaperAnchor[] = [
+  'top-left',
+  'top-center',
+  'top-right',
+  'center-left',
+  'center',
+  'center-right',
+  'bottom-left',
+  'bottom-center',
+  'bottom-right'
+]
+
+const WALLPAPER_EDGE_OPTIONS: Array<{ value: WallpaperEdgeMode; label: string; desc: string }> = [
+  { value: 'none', label: '无处理', desc: '保持壁纸原始边缘，不叠加渐变遮罩或柔焦补边。' },
+  { value: 'feather', label: '四周羽化', desc: '柔和淡出四条边缘，使其自然融入面板底色与毛玻璃。' },
+  {
+    value: 'reading-fade',
+    label: '阅读区渐隐',
+    desc: '沿锚点对侧向阅读区渐隐，既突出角色主体又保障文字清晰易读。'
+  },
+  { value: 'blur-fill', label: '柔焦补边', desc: '在底层铺设柔焦放大副本，消除留白模式下的硬边割裂感。' }
+]
+
+function formatSignedPercent(value: number): string {
+  const rounded = Math.round(value)
+  if (rounded === 0) return '0%'
+  return rounded > 0 ? `+${rounded}%` : `${rounded}%`
 }
 
 const GLASS_OPTIONS: Array<{ value: GlassMaterial; label: string; desc: string }> = [
@@ -102,6 +153,24 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [peekMain, setPeekMain] = useState(false)
+  const [previewAspect, setPreviewAspect] = useState<PreviewAspectMode>('current')
+  const [winSize, setWinSize] = useState<{ w: number; h: number }>(() => ({
+    w: Math.max(320, window.innerWidth),
+    h: Math.max(320, window.innerHeight)
+  }))
+  const [wellWidth, setWellWidth] = useState<number>(560)
+  const [draggingPreview, setDraggingPreview] = useState(false)
+  const previewWellRef = useRef<HTMLDivElement | null>(null)
+  const dragStateRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    startOffsetX: number
+    startOffsetY: number
+    frameWidth: number
+    frameHeight: number
+  } | null>(null)
   const sourceThemeNameRef = useRef<string>(initialTheme.name)
 
   // Ensure draft preview clears cleanly only on unmount (not on every prop identity change)
@@ -118,18 +187,73 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
   }, [])
 
   useEffect(() => {
-    const handleEsc = (e: KeyboardEvent): void => {
+    const handleResize = (): void => {
+      setWinSize({
+        w: Math.max(320, window.innerWidth),
+        h: Math.max(320, window.innerHeight)
+      })
+    }
+    window.addEventListener('resize', handleResize)
+    return () => window.removeEventListener('resize', handleResize)
+  }, [])
+
+  useEffect(() => {
+    const el = previewWellRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const updateWidth = (): void => {
+      const next = Math.round(el.clientWidth)
+      if (next > 0) setWellWidth(next)
+    }
+    updateWidth()
+    const observer = new ResizeObserver(updateWidth)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [draft.wallpaperUrl, peekMain])
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.preventDefault()
-        props.onClose()
+        if (peekMain) {
+          setPeekMain(false)
+        } else {
+          props.onClose()
+        }
+        return
+      }
+      if (peekMain && e.code === 'Space') {
+        const target = e.target as HTMLElement | null
+        const tag = target?.tagName
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          tag === 'BUTTON' ||
+          target?.isContentEditable
+        ) {
+          return
+        }
+        e.preventDefault()
+        setPeekMain(false)
       }
     }
-    window.addEventListener('keydown', handleEsc)
-    return () => window.removeEventListener('keydown', handleEsc)
-  }, [props])
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [props, peekMain])
 
   const patchDraft = (patch: Partial<ThemeProfile>): void => {
     setDraft((prev) => ({ ...prev, ...patch }))
+    setDirty(true)
+  }
+
+  const patchWallpaperTransform = (patch: Partial<WallpaperTransform>): void => {
+    setDraft((prev) => ({
+      ...prev,
+      wallpaperTransform: normalizeWallpaperTransform({
+        ...prev.wallpaperTransform,
+        ...patch
+      })
+    }))
     setDirty(true)
   }
 
@@ -158,6 +282,9 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
     return {
       ...draft,
       ...overrides,
+      wallpaperTransform: normalizeWallpaperTransform(
+        overrides?.wallpaperTransform ?? draft.wallpaperTransform
+      ),
       sticker: {
         ...draft.sticker,
         quotes
@@ -263,34 +390,143 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
   const tintPercent = Math.round(draft.tintOpacity * 100)
   const windowOpacityPercent = Math.round((draft.windowOpacity ?? 1) * 100)
   const wallpaperPercent = Math.round(draft.wallpaperOpacity * 100)
+  const wpTransform = normalizeWallpaperTransform(draft.wallpaperTransform)
+  const wpScalePercent = Math.round(wpTransform.scale * 100)
+  const wpOffsetX = Math.round(wpTransform.offsetX)
+  const wpOffsetY = Math.round(wpTransform.offsetY)
+  const wpEdgePercent = Math.round(wpTransform.edgeStrength * 100)
+  const activeEdgeOption =
+    WALLPAPER_EDGE_OPTIONS.find((opt) => opt.value === wpTransform.edgeMode) ??
+    WALLPAPER_EDGE_OPTIONS[0]
+  const draftWallpaperStyles = draft.wallpaperUrl
+    ? computeWallpaperRenderStyles({
+        url: draft.wallpaperUrl,
+        opacity: draft.wallpaperOpacity,
+        blurPx: draft.wallpaperBlurPx,
+        transform: wpTransform
+      })
+    : null
+
+  const aspectTarget =
+    previewAspect === 'narrow'
+      ? { w: 420, h: 632 }
+      : previewAspect === 'wide'
+        ? { w: 860, h: 640 }
+        : winSize
+  const wellAvailW = Math.max(160, wellWidth - 20)
+  const wellAvailH = wellWidth < 420 ? 184 : 216
+  const frameScale = Math.min(wellAvailW / aspectTarget.w, wellAvailH / aspectTarget.h)
+  const previewFrameW = Math.max(96, Math.round(aspectTarget.w * frameScale))
+  const previewFrameH = Math.max(96, Math.round(aspectTarget.h * frameScale))
+
+  const handlePreviewPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (!draft.wallpaperUrl || e.button !== 0) return
+    e.preventDefault()
+    const rect = e.currentTarget.getBoundingClientRect()
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startOffsetX: wpTransform.offsetX,
+      startOffsetY: wpTransform.offsetY,
+      frameWidth: Math.max(1, rect.width),
+      frameHeight: Math.max(1, rect.height)
+    }
+    e.currentTarget.setPointerCapture(e.pointerId)
+    setDraggingPreview(true)
+  }
+
+  const handlePreviewPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const drag = dragStateRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    const dxPct = ((e.clientX - drag.startX) / drag.frameWidth) * 100
+    const dyPct = ((e.clientY - drag.startY) / drag.frameHeight) * 100
+    patchWallpaperTransform({
+      offsetX: Math.round(drag.startOffsetX + dxPct),
+      offsetY: Math.round(drag.startOffsetY + dyPct)
+    })
+  }
+
+  const handlePreviewPointerEnd = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const drag = dragStateRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    dragStateRef.current = null
+    setDraggingPreview(false)
+  }
+
   const unfocusedBlurMode: UnfocusedBlurMode = props.unfocusedBlurMode ?? 'native'
   const unfocusedOpacityPercent = Math.round(
     Math.min(1, Math.max(0.45, props.unfocusedOpacity ?? 1)) * 100
   )
 
   return (
-    <div className="fp-modal-backdrop" onClick={props.onClose}>
+    <div
+      className={`fp-modal-backdrop ${peekMain ? 'is-peeking' : ''}`}
+      onClick={peekMain ? () => setPeekMain(false) : props.onClose}
+    >
       <div
-        className="fp-modal-shell"
+        className={`fp-modal-shell ${peekMain ? 'is-peeking' : ''}`}
         role="dialog"
-        aria-label="主题工坊"
+        aria-label={peekMain ? '正在透视主窗效果' : '主题工坊'}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="fp-modal-header">
-          <div className="fp-modal-title-group">
-            <Palette size={16} style={{ color: 'var(--fp-accent)' }} />
-            <span>主题工坊</span>
-            <span className="fp-count-pill">实时预览</span>
+        {peekMain ? (
+          <div className="fp-peek-bar">
+            <div className="fp-peek-status">
+              <Eye size={14} className="fp-peek-icon" />
+              <span className="fp-peek-text">正在透视主窗效果（可随时返回继续调节）</span>
+            </div>
+            <div className="fp-peek-actions">
+              <button
+                type="button"
+                className="fp-btn is-sm is-primary"
+                onClick={() => setPeekMain(false)}
+                title="返回继续编辑 (Space / Esc)"
+              >
+                <EyeOff size={12} />
+                <span>返回主题工坊</span>
+              </button>
+              <button
+                type="button"
+                className="fp-icon-btn"
+                onClick={props.onClose}
+                title="关闭主题工坊"
+              >
+                <X size={15} />
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            className="fp-icon-btn"
-            onClick={props.onClose}
-            title="关闭 (Esc)"
-          >
-            <X size={16} />
-          </button>
-        </div>
+        ) : (
+          <>
+            <div className="fp-modal-header">
+              <div className="fp-modal-title-group">
+                <Palette size={16} style={{ color: 'var(--fp-accent)' }} />
+                <span>主题工坊</span>
+                <span className="fp-count-pill">实时预览</span>
+              </div>
+              <div className="fp-modal-header-actions">
+                <button
+                  type="button"
+                  className="fp-btn is-sm fp-peek-toggle"
+                  onClick={() => setPeekMain(true)}
+                  title="暂时收起面板，直接观察主窗口实时效果"
+                >
+                  <Eye size={13} />
+                  <span>透视主窗</span>
+                </button>
+                <button
+                  type="button"
+                  className="fp-icon-btn"
+                  onClick={props.onClose}
+                  title="关闭 (Esc)"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
 
         <div className="fp-modal-body fp-scroll">
           {/* 1. Preset Gallery */}
@@ -306,6 +542,14 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
             <div className="fp-theme-grid">
               {themes.map((theme) => {
                 const selected = theme.id === draft.id
+                const cardWallpaper = theme.wallpaperUrl
+                  ? computeWallpaperRenderStyles({
+                      url: theme.wallpaperUrl,
+                      opacity: theme.wallpaperOpacity,
+                      blurPx: theme.wallpaperBlurPx,
+                      transform: theme.wallpaperTransform
+                    })
+                  : null
                 return (
                   <button
                     key={theme.id}
@@ -317,16 +561,25 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
                       className="fp-theme-preview"
                       style={{ background: theme.surfaceColor }}
                     >
-                      {theme.wallpaperUrl && (
-                        <div
-                          className="fp-theme-preview-tint"
-                          style={{
-                            backgroundImage: `url("${theme.wallpaperUrl}")`,
-                            backgroundSize: 'cover',
-                            backgroundPosition: 'center',
-                            opacity: theme.wallpaperOpacity
-                          }}
-                        />
+                      {cardWallpaper && (
+                        <>
+                          {cardWallpaper.backdropStyle && (
+                            <img
+                              src={cardWallpaper.url}
+                              alt=""
+                              draggable={false}
+                              style={cardWallpaper.backdropStyle}
+                            />
+                          )}
+                          <div style={cardWallpaper.stageStyle}>
+                            <img
+                              src={cardWallpaper.url}
+                              alt=""
+                              draggable={false}
+                              style={cardWallpaper.imageStyle}
+                            />
+                          </div>
+                        </>
                       )}
                       <div
                         className="fp-theme-preview-tint"
@@ -590,6 +843,290 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
               </div>
             </div>
 
+            {draftWallpaperStyles ? (
+              <div className="fp-wp-stage-wrap">
+                <div className="fp-wp-stage-toolbar">
+                  <div className="fp-segmented fp-wp-aspect-seg" role="radiogroup" aria-label="预览比例">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={previewAspect === 'current'}
+                      className={`fp-seg-btn ${previewAspect === 'current' ? 'is-active' : ''}`}
+                      title={`当前真实窗口比例 (${winSize.w}×${winSize.h})`}
+                      onClick={() => setPreviewAspect('current')}
+                    >
+                      当前窗口
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={previewAspect === 'narrow'}
+                      className={`fp-seg-btn ${previewAspect === 'narrow' ? 'is-active' : ''}`}
+                      title="窄侧边栏 (420×632)"
+                      onClick={() => setPreviewAspect('narrow')}
+                    >
+                      窄侧边栏 (420×632)
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={previewAspect === 'wide'}
+                      className={`fp-seg-btn ${previewAspect === 'wide' ? 'is-active' : ''}`}
+                      title="标准宽屏 (860×640)"
+                      onClick={() => setPreviewAspect('wide')}
+                    >
+                      标准宽屏 (860×640)
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="fp-btn is-sm"
+                    onClick={() => patchWallpaperTransform(DEFAULT_WALLPAPER_TRANSFORM)}
+                    title="重置适配、锚点、缩放、偏移与边缘处理"
+                  >
+                    <RotateCcw size={12} />
+                    <span>重置排版</span>
+                  </button>
+                </div>
+
+                <div ref={previewWellRef} className="fp-wp-preview-well">
+                  <div
+                    className={`fp-wp-preview-frame ${draggingPreview ? 'is-dragging' : ''}`}
+                    style={{
+                      width: previewFrameW,
+                      height: previewFrameH,
+                      background: draft.surfaceColor
+                    }}
+                    onPointerDown={handlePreviewPointerDown}
+                    onPointerMove={handlePreviewPointerMove}
+                    onPointerUp={handlePreviewPointerEnd}
+                    onPointerCancel={handlePreviewPointerEnd}
+                    title="按住拖动可直接微调壁纸偏移 X / Y"
+                  >
+                    {draftWallpaperStyles.backdropStyle && (
+                      <img
+                        src={draftWallpaperStyles.url}
+                        alt=""
+                        draggable={false}
+                        style={draftWallpaperStyles.backdropStyle}
+                      />
+                    )}
+                    <div style={draftWallpaperStyles.stageStyle}>
+                      <img
+                        src={draftWallpaperStyles.url}
+                        alt=""
+                        draggable={false}
+                        style={draftWallpaperStyles.imageStyle}
+                      />
+                    </div>
+                    <div
+                      className="fp-wp-preview-veil"
+                      style={{
+                        backgroundColor: draft.tintColor,
+                        opacity: draft.tintOpacity
+                      }}
+                    />
+
+                    {/* Realistic miniature translucent chrome + left-aligned mock Markdown lines */}
+                    <div className="fp-wp-mock-ui" aria-hidden="true">
+                      <div
+                        className="fp-wp-mock-topbar"
+                        style={{
+                          background:
+                            draft.colorScheme === 'dark'
+                              ? 'rgba(15, 23, 42, 0.34)'
+                              : 'rgba(255, 255, 255, 0.42)',
+                          borderBottomColor:
+                            draft.colorScheme === 'dark'
+                              ? 'rgba(255, 255, 255, 0.12)'
+                              : 'rgba(15, 23, 42, 0.1)'
+                        }}
+                      >
+                        <span
+                          className="fp-wp-mock-pill"
+                          style={{ background: draft.accentColor }}
+                        />
+                        <span
+                          className="fp-wp-mock-tab"
+                          style={{ background: draft.textColor }}
+                        />
+                        <span
+                          className="fp-wp-mock-tab is-dim"
+                          style={{ background: draft.textColor }}
+                        />
+                      </div>
+                      <div className="fp-wp-mock-content">
+                        <div
+                          className="fp-wp-mock-heading"
+                          style={{ background: draft.textColor }}
+                        />
+                        <div
+                          className="fp-wp-mock-line"
+                          style={{ width: '74%', background: draft.textColor }}
+                        />
+                        <div
+                          className="fp-wp-mock-line"
+                          style={{ width: '62%', background: draft.textColor }}
+                        />
+                        <div
+                          className="fp-wp-mock-quote"
+                          style={{ borderLeftColor: draft.accentColor }}
+                        >
+                          <div
+                            className="fp-wp-mock-line"
+                            style={{ width: '82%', background: draft.textColor }}
+                          />
+                        </div>
+                        <div
+                          className="fp-wp-mock-line is-soft"
+                          style={{ width: '50%', background: draft.textColor }}
+                        />
+                      </div>
+                    </div>
+
+                    <div
+                      className={`fp-wp-coord-badge ${draggingPreview || wpOffsetX !== 0 || wpOffsetY !== 0 ? 'is-visible' : ''}`}
+                    >
+                      X: {formatSignedPercent(wpOffsetX)}&nbsp;&nbsp;Y: {formatSignedPercent(wpOffsetY)}
+                    </div>
+                  </div>
+                </div>
+                <div className="fp-wp-preview-caption">
+                  <span>按住画面拖动可直接微调水平/垂直偏移 · 当前锚点：{ANCHOR_COORDS[wpTransform.anchor].label}</span>
+                  <span className="fp-field-value">
+                    {aspectTarget.w}×{aspectTarget.h}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="fp-wp-empty-placeholder">
+                <ImageIcon size={20} style={{ opacity: 0.55 }} />
+                <div className="fp-wp-empty-title">当前主题尚未设置背景壁纸</div>
+                <div className="fp-wp-empty-desc">
+                  上传本地图片（PNG / JPG / WebP）后，可在此实时预览比例、拖拽构图并调节边缘渐隐。
+                </div>
+                <button
+                  type="button"
+                  className="fp-btn is-sm is-primary"
+                  onClick={() => void handlePickAsset('wallpaper')}
+                >
+                  <Upload size={12} />
+                  <span>上传壁纸</span>
+                </button>
+              </div>
+            )}
+
+            <div className="fp-field">
+              <div className="fp-field-label">
+                <span>适配模式</span>
+                <span className="fp-field-value">
+                  {WALLPAPER_FIT_OPTIONS.find((opt) => opt.value === wpTransform.fit)?.label}
+                </span>
+              </div>
+              <div className="fp-segmented fp-wp-seg-4" role="radiogroup" aria-label="壁纸适配模式">
+                {WALLPAPER_FIT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={wpTransform.fit === opt.value}
+                    className={`fp-seg-btn ${wpTransform.fit === opt.value ? 'is-active' : ''}`}
+                    title={opt.desc}
+                    onClick={() => patchWallpaperTransform({ fit: opt.value })}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="fp-wp-controls-grid">
+              <div className="fp-field fp-wp-anchor-field">
+                <div className="fp-field-label">
+                  <span>锚点对齐</span>
+                  <span className="fp-field-value">{ANCHOR_COORDS[wpTransform.anchor].label}</span>
+                </div>
+                <div className="fp-anchor-matrix" role="radiogroup" aria-label="壁纸锚点对齐九宫格">
+                  {WALLPAPER_ANCHOR_GRID.map((anchor) => {
+                    const active = wpTransform.anchor === anchor
+                    const label = ANCHOR_COORDS[anchor].label
+                    return (
+                      <button
+                        key={anchor}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        aria-label={label}
+                        title={label}
+                        className={`fp-anchor-cell ${active ? 'is-active' : ''}`}
+                        onClick={() => patchWallpaperTransform({ anchor })}
+                      >
+                        <span className="fp-anchor-dot" />
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div className="fp-wp-sliders-col">
+                <div className="fp-field">
+                  <div className="fp-field-label">
+                    <span>壁纸缩放</span>
+                    <span className="fp-field-value">{wpScalePercent}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    className="fp-range"
+                    min={50}
+                    max={200}
+                    step={1}
+                    value={wpScalePercent}
+                    onChange={(e) =>
+                      patchWallpaperTransform({ scale: Number(e.target.value) / 100 })
+                    }
+                  />
+                </div>
+
+                <div className="fp-field-grid">
+                  <div className="fp-field">
+                    <div className="fp-field-label">
+                      <span>水平偏移 X</span>
+                      <span className="fp-field-value">{formatSignedPercent(wpOffsetX)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      className="fp-range"
+                      min={-50}
+                      max={50}
+                      step={1}
+                      value={wpOffsetX}
+                      onChange={(e) =>
+                        patchWallpaperTransform({ offsetX: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+
+                  <div className="fp-field">
+                    <div className="fp-field-label">
+                      <span>垂直偏移 Y</span>
+                      <span className="fp-field-value">{formatSignedPercent(wpOffsetY)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      className="fp-range"
+                      min={-50}
+                      max={50}
+                      step={1}
+                      value={wpOffsetY}
+                      onChange={(e) =>
+                        patchWallpaperTransform({ offsetY: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div className="fp-field-grid">
               <div className="fp-field">
                 <div className="fp-field-label">
@@ -620,6 +1157,52 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
                   step={1}
                   value={draft.wallpaperBlurPx}
                   onChange={(e) => patchDraft({ wallpaperBlurPx: Number(e.target.value) })}
+                />
+              </div>
+            </div>
+
+            <div className="fp-subsection">
+              <div className="fp-field">
+                <div className="fp-field-label">
+                  <span>边缘处理</span>
+                  <span className="fp-field-value">{activeEdgeOption.label}</span>
+                </div>
+                <div className="fp-segmented fp-wp-seg-4" role="radiogroup" aria-label="壁纸边缘处理">
+                  {WALLPAPER_EDGE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={wpTransform.edgeMode === opt.value}
+                      className={`fp-seg-btn ${wpTransform.edgeMode === opt.value ? 'is-active' : ''}`}
+                      title={opt.desc}
+                      onClick={() => patchWallpaperTransform({ edgeMode: opt.value })}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="fp-field-hint">{activeEdgeOption.desc}</div>
+              </div>
+
+              <div className={`fp-field ${wpTransform.edgeMode === 'none' ? 'is-disabled' : ''}`}>
+                <div className="fp-field-label">
+                  <span>边缘强度</span>
+                  <span className="fp-field-value">
+                    {wpTransform.edgeMode === 'none' ? '已关闭' : `${wpEdgePercent}%`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  className="fp-range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  disabled={wpTransform.edgeMode === 'none'}
+                  value={wpEdgePercent}
+                  onChange={(e) =>
+                    patchWallpaperTransform({ edgeStrength: Number(e.target.value) / 100 })
+                  }
                 />
               </div>
             </div>
@@ -874,6 +1457,8 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
             </button>
           </div>
         </div>
+          </>
+        )}
       </div>
     </div>
   )
