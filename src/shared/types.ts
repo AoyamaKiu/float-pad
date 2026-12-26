@@ -10,7 +10,7 @@ export type ColorScheme = 'light' | 'dark'
 
 export type GlassMaterial = 'acrylic' | 'mica' | 'none'
 
-export type UnfocusedBlurMode = 'native' | 'swca-blur' | 'swca-acrylic'
+export type UnfocusedBlurMode = 'native' | 'swca-blur'
 
 export type ThemeAssetKind = 'wallpaper' | 'header-sticker' | 'ball-avatar' | 'empty-state'
 

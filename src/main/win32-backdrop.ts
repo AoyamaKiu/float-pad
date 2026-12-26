@@ -5,12 +5,17 @@ const ACCENT_DISABLED = 0
 const ACCENT_ENABLE_BLURBEHIND = 3
 const ACCENT_ENABLE_ACRYLICBLURBEHIND = 4
 
-// Verified on Windows 11 26H2 (Build 26300):
+// Verified empirically on Windows 11 26H2 (Build 26300):
 // - ACCENT_ENABLE_BLURBEHIND (3) MUST use AccentFlags = 0, GradientColor = 0 (AccentFlags = 2 paints solid charcoal).
-// - ACCENT_ENABLE_ACRYLICBLURBEHIND (4) MUST use AccentFlags = 2 and non-zero alpha GradientColor (alpha 0x00 breaks acrylic).
+//   It produces crisp live frosted blur when focused, unfocused, and during drag with zero lag (std=72.6).
+// - ACCENT_ENABLE_ACRYLICBLURBEHIND (4) with AccentFlags = 2 is BROKEN on Build 26300: even alpha=0x01/0x08
+//   washes light tints out to pure solid white (rgb 254-255, std=0-9.5) and dark tints into flat muddy
+//   charcoal (rgb 106,111,122, std=4.1 over white). FloatPad therefore exposes only 'native' | 'swca-blur'
+//   and keeps ACRYLIC_ACCENT_FLAGS = 0 as a safe fallback for any direct helper call.
 const BLUR_ACCENT_FLAGS = 0
-const ACRYLIC_ACCENT_FLAGS = 2
+const ACRYLIC_ACCENT_FLAGS = 0
 
+const DWMWA_TRANSITIONS_FORCEDISABLED = 3
 const DWMWA_WINDOW_CORNER_PREFERENCE = 33
 const DWMWCP_ROUND = 2
 
@@ -171,6 +176,10 @@ export function clearWin11SystemBackdrop(hwndBuf: Buffer): boolean {
 
 export function ensureWin11RoundedCorners(hwndBuf: Buffer): boolean {
   return setDwmIntAttribute(hwndBuf, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND)
+}
+
+export function disableWin32WindowTransitions(hwndBuf: Buffer): boolean {
+  return setDwmIntAttribute(hwndBuf, DWMWA_TRANSITIONS_FORCEDISABLED, 1)
 }
 
 export function applyWin32SwcaBackdrop(

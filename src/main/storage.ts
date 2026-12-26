@@ -17,7 +17,8 @@ import type {
   PickThemeAssetResult,
   ThemeAssetKind,
   ThemeProfile,
-  TrashedNoteItem
+  TrashedNoteItem,
+  UnfocusedBlurMode
 } from '@shared/types'
 
 export interface AppPaths {
@@ -229,10 +230,7 @@ function mergeSettings(raw: Partial<AppSettings> | null | undefined): AppSetting
       1,
       Math.min(500, Math.round(source.maxUnlockedImages ?? DEFAULT_SETTINGS.maxUnlockedImages))
     ),
-    unfocusedBlurMode:
-      source.unfocusedBlurMode === 'swca-blur' || source.unfocusedBlurMode === 'swca-acrylic'
-        ? source.unfocusedBlurMode
-        : DEFAULT_SETTINGS.unfocusedBlurMode,
+    unfocusedBlurMode: normalizeUnfocusedBlurMode(source.unfocusedBlurMode),
     unfocusedOpacity:
       typeof source.unfocusedOpacity === 'number' && Number.isFinite(source.unfocusedOpacity)
         ? clampNumber(source.unfocusedOpacity, 0.45, 1)
@@ -256,6 +254,14 @@ function mergeSettings(raw: Partial<AppSettings> | null | undefined): AppSetting
         ? { x: Math.round(source.ballPosition.x), y: Math.round(source.ballPosition.y) }
         : null
   }
+}
+
+function normalizeUnfocusedBlurMode(value: unknown): UnfocusedBlurMode {
+  // Gracefully upgrade retired 'swca-acrylic' configs to crisp, zero-lag 'swca-blur'.
+  if (value === 'swca-blur' || value === 'swca-acrylic') {
+    return 'swca-blur'
+  }
+  return DEFAULT_SETTINGS.unfocusedBlurMode
 }
 
 function clampNumber(value: number, min: number, max: number): number {

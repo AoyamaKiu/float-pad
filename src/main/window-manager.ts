@@ -17,6 +17,7 @@ import type { FloatPadStorage } from './storage'
 import {
   applyWin32SwcaBackdrop,
   clearWin11SystemBackdrop,
+  disableWin32WindowTransitions,
   ensureWin11RoundedCorners,
   isWin32SwcaAvailable
 } from './win32-backdrop'
@@ -31,6 +32,58 @@ const BLUR_COLLAPSE_DELAY_MS = 160
 const BOUNDS_SAVE_DEBOUNCE_MS = 400
 const TOPPER_HEIGHT = 250
 const TOPPER_OVERLAP_PX = 14
+
+const COLLAPSE_ANIM_MS = 130
+const EXPAND_ANIM_MS = 140
+const ANIM_FRAME_MS = 16
+const COLLAPSE_GLIDE_PX = 44
+const EXPAND_GLIDE_PX = 32
+const BALL_ARRIVE_TRIGGER_MS = 80
+const BALL_LAUNCH_HIDE_DELAY_MS = 45
+const DOCKED_PEEK_HOLD_MS = 1100
+
+function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+}
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3)
+}
+
+function computeTargetOpacity(
+  theme: ThemeProfile | null,
+  settings: Pick<AppSettings, 'unfocusedOpacity'>,
+  focused: boolean
+): number {
+  const themeOpacity = clamp(
+    typeof theme?.windowOpacity === 'number' && Number.isFinite(theme.windowOpacity)
+      ? theme.windowOpacity
+      : 1,
+    0.45,
+    1
+  )
+  const unfocusedOpacity = clamp(
+    typeof settings.unfocusedOpacity === 'number' && Number.isFinite(settings.unfocusedOpacity)
+      ? settings.unfocusedOpacity
+      : 1,
+    0.45,
+    1
+  )
+  return focused ? themeOpacity : Math.min(themeOpacity, unfocusedOpacity)
+}
+
+function setWindowOpacityImmediate(win: BrowserWindow, opacity: number, force = false): void {
+  const safe = clamp(opacity, 0.02, 1)
+  try {
+    const prevOpacity = appliedOpacityByWin.get(win)
+    if (force || prevOpacity === undefined || Math.abs(prevOpacity - safe) > 0.001) {
+      win.setOpacity(safe)
+      appliedOpacityByWin.set(win, safe)
+    }
+  } catch {
+    // Ignore if platform does not support window opacity.
+  }
+}
 
 interface PinEntry {
   win: BrowserWindow
@@ -56,17 +109,13 @@ interface WindowAppearanceOptions {
   theme: ThemeProfile | null
   settings: Pick<AppSettings, 'unfocusedBlurMode' | 'unfocusedOpacity'>
   focused: boolean
-  isDragging: boolean
   usesTransparentSurface: boolean
   force?: boolean
+  applyOpacity?: boolean
 }
 
 function shouldUseTransparentSwcaSurface(mode: UnfocusedBlurMode): boolean {
-  return (
-    process.platform === 'win32' &&
-    (mode === 'swca-blur' || mode === 'swca-acrylic') &&
-    isWin32SwcaAvailable()
-  )
+  return process.platform === 'win32' && mode === 'swca-blur' && isWin32SwcaAvailable()
 }
 
 function applyNativeGlassMaterial(win: BrowserWindow, material: GlassMaterial, force = false): void {
@@ -94,25 +143,18 @@ function getSafeHwndBuffer(win: BrowserWindow): Buffer | null {
 }
 
 function applyWindowThemeAppearance(win: BrowserWindow, opts: WindowAppearanceOptions): void {
-  const { theme, settings, focused, isDragging, usesTransparentSurface, force = false } = opts
+  const {
+    theme,
+    settings,
+    focused,
+    usesTransparentSurface,
+    force = false,
+    applyOpacity = true
+  } = opts
   const material: GlassMaterial = theme?.glassMaterial ?? 'acrylic'
   const colorScheme = theme?.colorScheme ?? 'light'
   const tintColor = theme?.tintColor ?? (colorScheme === 'dark' ? '#0f172a' : '#f8fbff')
-  const themeOpacity = clamp(
-    typeof theme?.windowOpacity === 'number' && Number.isFinite(theme.windowOpacity)
-      ? theme.windowOpacity
-      : 1,
-    0.45,
-    1
-  )
-  const unfocusedOpacity = clamp(
-    typeof settings.unfocusedOpacity === 'number' && Number.isFinite(settings.unfocusedOpacity)
-      ? settings.unfocusedOpacity
-      : 1,
-    0.45,
-    1
-  )
-  const effectiveOpacity = focused ? themeOpacity : Math.min(themeOpacity, unfocusedOpacity)
+  const effectiveOpacity = computeTargetOpacity(theme, settings, focused)
 
   try {
     if (force || nativeTheme.themeSource !== colorScheme) {
@@ -127,12 +169,8 @@ function applyWindowThemeAppearance(win: BrowserWindow, opts: WindowAppearanceOp
     process.platform === 'win32' &&
     usesTransparentSurface &&
     material !== 'none' &&
-    (settings.unfocusedBlurMode === 'swca-blur' || settings.unfocusedBlurMode === 'swca-acrylic')
-  const effectiveSwcaMode = wantsSwca
-    ? settings.unfocusedBlurMode === 'swca-acrylic' && !isDragging
-      ? 'acrylic'
-      : 'blur'
-    : 'disabled'
+    settings.unfocusedBlurMode === 'swca-blur'
+  const effectiveSwcaMode = wantsSwca ? 'blur' : 'disabled'
 
   const backdropKey = [
     material,
@@ -176,14 +214,8 @@ function applyWindowThemeAppearance(win: BrowserWindow, opts: WindowAppearanceOp
     appliedBackdropKeyByWin.set(win, backdropKey)
   }
 
-  try {
-    const prevOpacity = appliedOpacityByWin.get(win)
-    if (force || prevOpacity === undefined || Math.abs(prevOpacity - effectiveOpacity) > 0.001) {
-      win.setOpacity(effectiveOpacity)
-      appliedOpacityByWin.set(win, effectiveOpacity)
-    }
-  } catch {
-    // Ignore if platform does not support window opacity.
+  if (applyOpacity) {
+    setWindowOpacityImmediate(win, effectiveOpacity, force)
   }
 }
 
@@ -212,13 +244,22 @@ export class WindowManager {
   private isQuitting = false
   private mainFocused = true
   private mainUsesTransparentSurface = false
-  private isDraggingMain = false
   private pendingMainWindow: BrowserWindow | null = null
   private mainWindowGen = 0
   private modalLockCount = 0
   private blurTimer: NodeJS.Timeout | null = null
   private mainBoundsTimer: NodeJS.Timeout | null = null
   private ballPosTimer: NodeJS.Timeout | null = null
+
+  private transitionSeq = 0
+  private transitionTimer: NodeJS.Timeout | null = null
+  private ballArriveTimer: NodeJS.Timeout | null = null
+  private ballHideTimer: NodeJS.Timeout | null = null
+  private dockedPeekTimer: NodeJS.Timeout | null = null
+  private isDockedPeeking = false
+  private isAnimatingTransition = false
+  private transitionDirection: 'collapsing' | 'expanding' | null = null
+  private restingMainBounds: Electron.Rectangle | null = null
 
   private dockEdge: 'left' | 'right' | null = null
   private ballHovered = false
@@ -269,6 +310,8 @@ export class WindowManager {
   }
 
   private clearTimers(): void {
+    this.cancelTransition()
+    this.cancelDockedPeek()
     if (this.blurTimer) {
       clearTimeout(this.blurTimer)
       this.blurTimer = null
@@ -280,6 +323,44 @@ export class WindowManager {
     if (this.ballPosTimer) {
       clearTimeout(this.ballPosTimer)
       this.ballPosTimer = null
+    }
+  }
+
+  private cancelTransition(): void {
+    this.transitionSeq++
+    if (this.transitionTimer) {
+      clearInterval(this.transitionTimer)
+      this.transitionTimer = null
+    }
+    if (this.ballArriveTimer) {
+      clearTimeout(this.ballArriveTimer)
+      this.ballArriveTimer = null
+    }
+    if (this.ballHideTimer) {
+      clearTimeout(this.ballHideTimer)
+      this.ballHideTimer = null
+    }
+    if (this.blurTimer) {
+      clearTimeout(this.blurTimer)
+      this.blurTimer = null
+    }
+    this.isAnimatingTransition = false
+    this.transitionDirection = null
+  }
+
+  private cancelDockedPeek(): void {
+    if (this.dockedPeekTimer) {
+      clearTimeout(this.dockedPeekTimer)
+      this.dockedPeekTimer = null
+    }
+    this.isDockedPeeking = false
+  }
+
+  private disableNativeTransitions(win: BrowserWindow): void {
+    if (process.platform !== 'win32') return
+    const hwndBuf = getSafeHwndBuffer(win)
+    if (hwndBuf) {
+      disableWin32WindowTransitions(hwndBuf)
     }
   }
 
@@ -305,15 +386,20 @@ export class WindowManager {
     return this.getEffectiveTheme()?.glassMaterial ?? 'acrylic'
   }
 
-  private applyMainAppearance(win: BrowserWindow, force = false, transparentOverride?: boolean): void {
+  private applyMainAppearance(
+    win: BrowserWindow,
+    force = false,
+    transparentOverride?: boolean,
+    applyOpacity = true
+  ): void {
     const settings = this.storage.getSettings()
     applyWindowThemeAppearance(win, {
       theme: this.getEffectiveTheme(),
       settings,
       focused: this.mainFocused,
-      isDragging: this.isDraggingMain,
       usesTransparentSurface: transparentOverride ?? this.mainUsesTransparentSurface,
-      force
+      force,
+      applyOpacity
     })
   }
 
@@ -430,43 +516,42 @@ export class WindowManager {
     return win
   }
 
-  private attachMainWindowListeners(win: BrowserWindow, usesTransparentSurface: boolean): void {
+  private attachMainWindowListeners(win: BrowserWindow): void {
     if (process.platform === 'win32') {
       // WM_WINDOWPOSCHANGED keeps the owned topper overlay frame-locked during native drags/resizes.
       win.hookWindowMessage(0x0047, () => {
         if (this.mainWindow !== win) return
-        this.syncTopperWindow()
-      })
-      // Step down SWCA acrylic -> blur during active drag/resize to eliminate Win11 compositor lag.
-      win.hookWindowMessage(0x0231, () => {
-        if (this.mainWindow !== win) return
-        this.isDraggingMain = true
-        if (usesTransparentSurface && this.storage.getSettings().unfocusedBlurMode === 'swca-acrylic') {
-          this.applyMainAppearance(win)
-        }
-      })
-      win.hookWindowMessage(0x0232, () => {
-        if (this.mainWindow !== win) return
-        this.isDraggingMain = false
-        if (usesTransparentSurface && this.storage.getSettings().unfocusedBlurMode === 'swca-acrylic') {
-          this.applyMainAppearance(win)
+        if (!this.isAnimatingTransition) {
+          this.syncTopperWindow()
         }
       })
     }
 
     win.on('resize', () => {
       if (this.mainWindow !== win) return
-      this.scheduleSaveMainBounds()
-      this.syncTopperWindow()
+      if (!this.isAnimatingTransition) {
+        if (!win.isMaximized() && !win.isMinimized()) {
+          this.restingMainBounds = win.getBounds()
+        }
+        this.scheduleSaveMainBounds()
+        this.syncTopperWindow()
+      }
     })
     win.on('move', () => {
       if (this.mainWindow !== win) return
-      this.scheduleSaveMainBounds()
-      this.syncTopperWindow()
+      if (!this.isAnimatingTransition) {
+        if (!win.isMaximized() && !win.isMinimized()) {
+          this.restingMainBounds = win.getBounds()
+        }
+        this.scheduleSaveMainBounds()
+        this.syncTopperWindow()
+      }
     })
     win.on('show', () => {
       if (this.mainWindow !== win) return
-      this.syncTopperWindow()
+      if (!this.isAnimatingTransition) {
+        this.syncTopperWindow()
+      }
     })
     win.on('hide', () => {
       if (this.mainWindow !== win) return
@@ -478,7 +563,9 @@ export class WindowManager {
     })
     win.on('restore', () => {
       if (this.mainWindow !== win) return
-      this.syncTopperWindow()
+      if (!this.isAnimatingTransition) {
+        this.syncTopperWindow()
+      }
     })
     win.on('maximize', () => {
       if (this.mainWindow !== win) return
@@ -492,8 +579,10 @@ export class WindowManager {
     win.on('blur', () => {
       if (this.mainWindow !== win) return
       this.mainFocused = false
-      this.applyMainAppearance(win)
-      this.scheduleSmartBlurCollapse()
+      if (!this.isAnimatingTransition) {
+        this.applyMainAppearance(win)
+        this.scheduleSmartBlurCollapse()
+      }
     })
 
     win.on('focus', () => {
@@ -503,7 +592,10 @@ export class WindowManager {
         clearTimeout(this.blurTimer)
         this.blurTimer = null
       }
-      this.applyMainAppearance(win)
+      // Do NOT snap opacity mid-expand animation; expandFromBall() ramps smoothly to target opacity.
+      if (!this.isAnimatingTransition) {
+        this.applyMainAppearance(win)
+      }
     })
 
     win.on('close', (event) => {
@@ -516,6 +608,7 @@ export class WindowManager {
 
     win.on('closed', () => {
       if (this.mainWindow !== win) return
+      this.cancelTransition()
       this.destroyTopperWindow()
       this.mainWindow = null
     })
@@ -533,17 +626,25 @@ export class WindowManager {
     this.mainWindow = win
     this.mainUsesTransparentSurface = usesTransparentSurface
     this.mainFocused = true
-    this.isDraggingMain = false
+    this.restingMainBounds = { ...bounds }
+    this.disableNativeTransitions(win)
     this.applyMainAppearance(win, true, usesTransparentSurface)
-    this.attachMainWindowListeners(win, usesTransparentSurface)
+    this.attachMainWindowListeners(win)
 
     win.once('ready-to-show', () => {
       if (this.mainWindow !== win || win.isDestroyed()) return
+      this.disableNativeTransitions(win)
       this.applyMainAppearance(win, true, usesTransparentSurface)
       win.show()
       this.mainFocused = win.isFocused()
       this.applyMainAppearance(win)
       this.syncTopperWindow()
+      // Pre-warm the floating ball window hidden so the very first collapse has zero boot delay.
+      setImmediate(() => {
+        if (!this.isQuitting && !this.getBallWindow()) {
+          this.ensureBallWindow()
+        }
+      })
     })
 
     this.loadRendererEntry(win, 'index.html')
@@ -556,6 +657,8 @@ export class WindowManager {
       this.createMainWindow()
       return
     }
+
+    this.cancelTransition()
 
     if (this.pendingMainWindow && !this.pendingMainWindow.isDestroyed()) {
       this.pendingMainWindow.destroy()
@@ -572,11 +675,12 @@ export class WindowManager {
     const wasFocused = oldWin.isFocused()
     const bounds = wasMaximized
       ? this.clampMainBounds(this.storage.getSettings().mainBounds)
-      : oldWin.getBounds()
+      : (this.restingMainBounds ?? oldWin.getBounds())
 
     const nextWin = this.buildMainBrowserWindow(bounds, usesTransparentSurface)
     this.pendingMainWindow = nextWin
 
+    this.disableNativeTransitions(nextWin)
     this.applyMainAppearance(nextWin, true, usesTransparentSurface)
 
     nextWin.once('ready-to-show', () => {
@@ -592,9 +696,10 @@ export class WindowManager {
 
       this.mainWindow = nextWin
       this.mainUsesTransparentSurface = usesTransparentSurface
-      this.isDraggingMain = false
       this.mainFocused = wasFocused
-      this.attachMainWindowListeners(nextWin, usesTransparentSurface)
+      this.restingMainBounds = { ...bounds }
+      this.attachMainWindowListeners(nextWin)
+      this.disableNativeTransitions(nextWin)
       this.applyMainAppearance(nextWin, true, usesTransparentSurface)
 
       if (wasMaximized) {
@@ -773,12 +878,15 @@ export class WindowManager {
   }
 
   private scheduleSaveMainBounds(): void {
+    if (this.isAnimatingTransition) return
     if (this.mainBoundsTimer) clearTimeout(this.mainBoundsTimer)
     this.mainBoundsTimer = setTimeout(() => {
       this.mainBoundsTimer = null
+      if (this.isAnimatingTransition) return
       const win = this.getMainWindow()
       if (!win || win.isMinimized() || win.isMaximized()) return
       const b = win.getBounds()
+      this.restingMainBounds = { ...b }
       void this.storage.updateSettings({
         mainBounds: { x: b.x, y: b.y, width: b.width, height: b.height }
       })
@@ -837,16 +945,21 @@ export class WindowManager {
   }
 
   resetWindowPositions(): void {
+    this.cancelTransition()
+    this.cancelDockedPeek()
     const area = screen.getPrimaryDisplay().workArea
     const width = 780
     const height = 620
     const x = Math.round(area.x + (area.width - width) / 2)
     const y = Math.max(area.y + 136, Math.round(area.y + (area.height - height) / 2 + 32))
 
+    this.restingMainBounds = { x, y, width, height }
     const main = this.getMainWindow()
     if (main) {
       if (main.isMaximized()) main.unmaximize()
       main.setBounds({ x, y, width, height })
+      this.mainFocused = true
+      this.applyMainAppearance(main)
       main.show()
       main.focus()
       this.syncTopperWindow()
@@ -941,6 +1054,12 @@ export class WindowManager {
     })
 
     attachSafeNavigationGuards(win)
+    this.disableNativeTransitions(win)
+    win.once('ready-to-show', () => {
+      if (!win.isDestroyed()) {
+        this.disableNativeTransitions(win)
+      }
+    })
     win.on('closed', () => {
       this.ballWindow = null
     })
@@ -950,32 +1069,379 @@ export class WindowManager {
     return win
   }
 
+  private computeGlideVector(
+    mainBounds: Electron.Rectangle,
+    ballBounds: Electron.Rectangle,
+    distancePx: number
+  ): { dx: number; dy: number } {
+    const mainCx = mainBounds.x + mainBounds.width / 2
+    const mainCy = mainBounds.y + mainBounds.height / 2
+    const ballCx = ballBounds.x + ballBounds.width / 2
+    const ballCy = ballBounds.y + ballBounds.height / 2
+    const vx = ballCx - mainCx
+    const vy = ballCy - mainCy
+    const len = Math.hypot(vx, vy)
+    if (len < 1) {
+      return { dx: distancePx, dy: 0 }
+    }
+    return {
+      dx: Math.round((vx / len) * distancePx),
+      dy: Math.round((vy / len) * distancePx)
+    }
+  }
+
+  private clampGlideOrigin(
+    targetX: number,
+    targetY: number,
+    width: number,
+    height: number
+  ): { x: number; y: number } {
+    const area = screen.getDisplayMatching({ x: targetX, y: targetY, width, height }).bounds
+    return {
+      x: clamp(Math.round(targetX), area.x - width + 120, area.x + area.width - 120),
+      y: clamp(Math.round(targetY), area.y - 40, area.y + area.height - 80)
+    }
+  }
+
+  private sendBallTransitionEvent(ball: BrowserWindow, reason: 'ball-arrive' | 'ball-launch'): void {
+    if (ball.isDestroyed() || ball.webContents.isDestroyed()) return
+    ball.webContents.send(IPC_CHANNELS.EVENT_STATE_SYNC, {
+      reason
+    } satisfies StateSyncPayload)
+  }
+
+  private getDockedBallX(area: Electron.Rectangle, edge: 'left' | 'right', fullyVisible: boolean): number {
+    if (edge === 'left') {
+      return fullyVisible ? area.x : area.x - (BALL_SIZE - BALL_PEEK_VISIBLE)
+    }
+    return fullyVisible ? area.x + area.width - BALL_SIZE : area.x + area.width - BALL_PEEK_VISIBLE
+  }
+
+  private triggerDockedPeekOut(ball: BrowserWindow): void {
+    if (this.dockEdge === null || ball.isDestroyed()) return
+    this.cancelDockedPeek()
+
+    const bounds = ball.getBounds()
+    const y = this.lastBallAnchorY ?? bounds.y
+    const area = screen.getDisplayNearestPoint({
+      x: Math.round(bounds.x + BALL_SIZE / 2),
+      y: Math.round(y + BALL_SIZE / 2)
+    }).workArea
+    const clampedY = clamp(y, area.y, area.y + area.height - BALL_SIZE)
+    const visibleX = this.getDockedBallX(area, this.dockEdge, true)
+    ball.setBounds({ x: visibleX, y: clampedY, width: BALL_SIZE, height: BALL_SIZE })
+    this.isDockedPeeking = true
+
+    this.dockedPeekTimer = setTimeout(() => {
+      this.dockedPeekTimer = null
+      this.isDockedPeeking = false
+      const currentBall = this.getBallWindow()
+      if (!currentBall || this.isQuitting || this.ballHovered || this.dockEdge === null) return
+      const curBounds = currentBall.getBounds()
+      const curY = this.lastBallAnchorY ?? curBounds.y
+      const curArea = screen.getDisplayNearestPoint({
+        x: Math.round(curBounds.x + BALL_SIZE / 2),
+        y: Math.round(curY + BALL_SIZE / 2)
+      }).workArea
+      const tuckedX = this.getDockedBallX(curArea, this.dockEdge, false)
+      currentBall.setBounds({
+        x: tuckedX,
+        y: clamp(curY, curArea.y, curArea.y + curArea.height - BALL_SIZE),
+        width: BALL_SIZE,
+        height: BALL_SIZE
+      })
+    }, DOCKED_PEEK_HOLD_MS)
+  }
+
   collapseToBall(): void {
+    const seq = ++this.transitionSeq
+    if (this.transitionTimer) {
+      clearInterval(this.transitionTimer)
+      this.transitionTimer = null
+    }
+    if (this.ballArriveTimer) {
+      clearTimeout(this.ballArriveTimer)
+      this.ballArriveTimer = null
+    }
+    if (this.ballHideTimer) {
+      clearTimeout(this.ballHideTimer)
+      this.ballHideTimer = null
+    }
+    if (this.blurTimer) {
+      clearTimeout(this.blurTimer)
+      this.blurTimer = null
+    }
+    this.cancelDockedPeek()
+
+    // Hide topper immediately so it never trails behind the collapsing panel.
     const topper = this.getTopperWindow()
     if (topper && topper.isVisible()) {
       topper.hide()
     }
-    const main = this.getMainWindow()
-    if (main) {
-      main.hide()
-    }
+
     const ball = this.ensureBallWindow()
-    ball.showInactive()
+    const main = this.getMainWindow()
+    const triggerBallArrival = (): void => {
+      const currentBall = this.getBallWindow()
+      if (!currentBall || this.isQuitting) return
+      if (this.dockEdge !== null) {
+        this.triggerDockedPeekOut(currentBall)
+      }
+      if (!currentBall.isVisible()) {
+        currentBall.showInactive()
+      }
+      this.sendBallTransitionEvent(currentBall, 'ball-arrive')
+    }
+
+    if (!main || !main.isVisible() || main.isMinimized()) {
+      this.isAnimatingTransition = false
+      this.transitionDirection = null
+      triggerBallArrival()
+      return
+    }
+
+    const canGlideBounds = !main.isMaximized()
+    const restBounds = canGlideBounds ? (this.restingMainBounds ?? main.getBounds()) : null
+    if (restBounds) {
+      this.restingMainBounds = { ...restBounds }
+    }
+    const startBounds = canGlideBounds ? main.getBounds() : null
+    const ballBounds = ball.getBounds()
+    const glide = restBounds
+      ? this.computeGlideVector(restBounds, ballBounds, COLLAPSE_GLIDE_PX)
+      : { dx: 0, dy: 0 }
+    const endOrigin = restBounds
+      ? this.clampGlideOrigin(
+          restBounds.x + glide.dx,
+          restBounds.y + glide.dy,
+          restBounds.width,
+          restBounds.height
+        )
+      : null
+
+    const startOpacity =
+      appliedOpacityByWin.get(main) ??
+      computeTargetOpacity(this.getEffectiveTheme(), this.storage.getSettings(), this.mainFocused)
+    const endOpacity = 0.02
+
+    this.disableNativeTransitions(main)
+    this.isAnimatingTransition = true
+    this.transitionDirection = 'collapsing'
+
+    let ballArrived = false
+    this.ballArriveTimer = setTimeout(() => {
+      this.ballArriveTimer = null
+      if (seq !== this.transitionSeq || this.isQuitting) return
+      ballArrived = true
+      triggerBallArrival()
+    }, BALL_ARRIVE_TRIGGER_MS)
+
+    const startTime = Date.now()
+    this.transitionTimer = setInterval(() => {
+      if (seq !== this.transitionSeq || this.isQuitting || main.isDestroyed()) {
+        if (this.transitionTimer) {
+          clearInterval(this.transitionTimer)
+          this.transitionTimer = null
+        }
+        return
+      }
+
+      const rawT = clamp((Date.now() - startTime) / COLLAPSE_ANIM_MS, 0, 1)
+      const eased = easeInOutCubic(rawT)
+
+      if (canGlideBounds && startBounds && endOrigin) {
+        main.setBounds({
+          x: Math.round(startBounds.x + (endOrigin.x - startBounds.x) * eased),
+          y: Math.round(startBounds.y + (endOrigin.y - startBounds.y) * eased),
+          width: startBounds.width,
+          height: startBounds.height
+        })
+      }
+      setWindowOpacityImmediate(main, startOpacity + (endOpacity - startOpacity) * eased)
+
+      if (rawT >= 1) {
+        if (this.transitionTimer) {
+          clearInterval(this.transitionTimer)
+          this.transitionTimer = null
+        }
+        if (this.ballArriveTimer) {
+          clearTimeout(this.ballArriveTimer)
+          this.ballArriveTimer = null
+        }
+        main.hide()
+        // Restore exact resting bounds while hidden so next expand always lands with 0px drift.
+        if (canGlideBounds && restBounds) {
+          main.setBounds(restBounds)
+        }
+        this.isAnimatingTransition = false
+        this.transitionDirection = null
+        if (!ballArrived) {
+          triggerBallArrival()
+        }
+      }
+    }, ANIM_FRAME_MS)
   }
 
   expandFromBall(): void {
-    const ball = this.getBallWindow()
-    if (ball) {
-      ball.hide()
+    const seq = ++this.transitionSeq
+    if (this.transitionTimer) {
+      clearInterval(this.transitionTimer)
+      this.transitionTimer = null
     }
+    if (this.ballArriveTimer) {
+      clearTimeout(this.ballArriveTimer)
+      this.ballArriveTimer = null
+    }
+    if (this.ballHideTimer) {
+      clearTimeout(this.ballHideTimer)
+      this.ballHideTimer = null
+    }
+    if (this.blurTimer) {
+      clearTimeout(this.blurTimer)
+      this.blurTimer = null
+    }
+    this.cancelDockedPeek()
+
+    const ball = this.getBallWindow()
+    if (ball && ball.isVisible()) {
+      this.sendBallTransitionEvent(ball, 'ball-launch')
+      this.ballHideTimer = setTimeout(() => {
+        this.ballHideTimer = null
+        if (seq !== this.transitionSeq || this.isQuitting) return
+        const currentBall = this.getBallWindow()
+        if (currentBall && currentBall.isVisible()) {
+          currentBall.hide()
+        }
+        this.ballHovered = false
+      }, BALL_LAUNCH_HIDE_DELAY_MS)
+    } else if (ball) {
+      ball.hide()
+      this.ballHovered = false
+    }
+
+    const hadMain = Boolean(this.getMainWindow())
     const main = this.getMainWindow() ?? this.createMainWindow()
-    if (main.isMinimized()) main.restore()
-    main.show()
-    main.focus()
-    this.syncTopperWindow()
+    if (!hadMain) {
+      // Freshly created main window will show itself cleanly in ready-to-show.
+      this.isAnimatingTransition = false
+      this.transitionDirection = null
+      return
+    }
+
+    if (main.isMinimized()) {
+      main.restore()
+    }
+
+    const wasVisible = main.isVisible()
+    const canGlideBounds = !main.isMaximized()
+    const rawRestBounds = canGlideBounds
+      ? (this.restingMainBounds ?? main.getBounds())
+      : null
+    const restBounds = rawRestBounds ? this.clampMainBounds(rawRestBounds) : null
+    if (restBounds) {
+      this.restingMainBounds = { ...restBounds }
+    }
+
+    const targetOpacity = computeTargetOpacity(
+      this.getEffectiveTheme(),
+      this.storage.getSettings(),
+      true
+    )
+
+    let startBounds: Electron.Rectangle | null = null
+    let startOpacity = 0.08
+    if (wasVisible) {
+      startBounds = canGlideBounds ? main.getBounds() : null
+      startOpacity = clamp(appliedOpacityByWin.get(main) ?? 0.08, 0.08, targetOpacity)
+    } else if (canGlideBounds && restBounds) {
+      const ballBounds = ball?.getBounds()
+      const glide = ballBounds
+        ? this.computeGlideVector(restBounds, ballBounds, EXPAND_GLIDE_PX)
+        : { dx: 0, dy: EXPAND_GLIDE_PX }
+      const origin = this.clampGlideOrigin(
+        restBounds.x + glide.dx,
+        restBounds.y + glide.dy,
+        restBounds.width,
+        restBounds.height
+      )
+      startBounds = {
+        x: origin.x,
+        y: origin.y,
+        width: restBounds.width,
+        height: restBounds.height
+      }
+    }
+
+    // Set focused state, backdrop, and initial opacity BEFORE showing so Win11 / focus never double-flashes.
+    this.isAnimatingTransition = true
+    this.transitionDirection = 'expanding'
+    this.mainFocused = true
+    this.disableNativeTransitions(main)
+    this.applyMainAppearance(main, false, undefined, false)
+
+    if (!wasVisible) {
+      if (canGlideBounds && startBounds) {
+        main.setBounds(startBounds)
+      }
+      setWindowOpacityImmediate(main, startOpacity, true)
+      main.show()
+      main.focus()
+    } else {
+      main.focus()
+    }
+
+    const startTime = Date.now()
+    this.transitionTimer = setInterval(() => {
+      if (seq !== this.transitionSeq || this.isQuitting || main.isDestroyed()) {
+        if (this.transitionTimer) {
+          clearInterval(this.transitionTimer)
+          this.transitionTimer = null
+        }
+        return
+      }
+
+      const rawT = clamp((Date.now() - startTime) / EXPAND_ANIM_MS, 0, 1)
+      const eased = easeOutCubic(rawT)
+
+      if (canGlideBounds && startBounds && restBounds) {
+        main.setBounds({
+          x: Math.round(startBounds.x + (restBounds.x - startBounds.x) * eased),
+          y: Math.round(startBounds.y + (restBounds.y - startBounds.y) * eased),
+          width: restBounds.width,
+          height: restBounds.height
+        })
+      }
+      setWindowOpacityImmediate(main, startOpacity + (targetOpacity - startOpacity) * eased)
+
+      if (rawT >= 1) {
+        if (this.transitionTimer) {
+          clearInterval(this.transitionTimer)
+          this.transitionTimer = null
+        }
+        if (canGlideBounds && restBounds) {
+          main.setBounds(restBounds)
+        }
+        setWindowOpacityImmediate(main, targetOpacity, true)
+        this.isAnimatingTransition = false
+        this.transitionDirection = null
+        this.mainFocused = main.isFocused()
+        if (!this.mainFocused) {
+          this.applyMainAppearance(main)
+        }
+        this.syncTopperWindow()
+      }
+    }, ANIM_FRAME_MS)
   }
 
   togglePanelAndBall(): void {
+    if (this.transitionDirection === 'collapsing') {
+      this.expandFromBall()
+      return
+    }
+    if (this.transitionDirection === 'expanding') {
+      this.collapseToBall()
+      return
+    }
     const main = this.getMainWindow()
     if (main && main.isVisible() && !main.isMinimized()) {
       this.collapseToBall()
@@ -985,6 +1451,7 @@ export class WindowManager {
   }
 
   moveBall(x: number, y: number): void {
+    this.cancelDockedPeek()
     const ball = this.getBallWindow()
     if (!ball) return
 
@@ -1023,6 +1490,9 @@ export class WindowManager {
 
   setBallHover(hovered: boolean): void {
     this.ballHovered = hovered
+    if (hovered) {
+      this.cancelDockedPeek()
+    }
     const ball = this.getBallWindow()
     if (!ball || this.dockEdge === null) return
 
@@ -1033,15 +1503,7 @@ export class WindowManager {
       y: Math.round(y + BALL_SIZE / 2)
     }).workArea
 
-    const targetX =
-      this.dockEdge === 'left'
-        ? hovered
-          ? area.x
-          : area.x - (BALL_SIZE - BALL_PEEK_VISIBLE)
-        : hovered
-          ? area.x + area.width - BALL_SIZE
-          : area.x + area.width - BALL_PEEK_VISIBLE
-
+    const targetX = this.getDockedBallX(area, this.dockEdge, hovered || this.isDockedPeeking)
     ball.setBounds({ x: targetX, y: clamp(y, area.y, area.y + area.height - BALL_SIZE), width: BALL_SIZE, height: BALL_SIZE })
   }
 

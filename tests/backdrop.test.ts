@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '../src/shared/presets'
 import {
   applyWin32SwcaBackdrop,
+  disableWin32WindowTransitions,
   hexToAbgrWithAlpha,
   resolveSwcaGradientColor
 } from '../src/main/win32-backdrop'
@@ -46,6 +47,8 @@ describe('win32-backdrop color conversion', () => {
   it('returns false gracefully when passed an invalid HWND buffer', () => {
     expect(applyWin32SwcaBackdrop(Buffer.alloc(0), 'blur', '#ffffff', 'light')).toBe(false)
     expect(applyWin32SwcaBackdrop(Buffer.alloc(2), 'acrylic', '#000000', 'dark')).toBe(false)
+    expect(disableWin32WindowTransitions(Buffer.alloc(0))).toBe(false)
+    expect(disableWin32WindowTransitions(Buffer.alloc(2))).toBe(false)
   })
 })
 
@@ -88,16 +91,24 @@ describe('unfocused blur & opacity settings sanitization', () => {
     expect(s1.unfocusedBlurMode).toBe('native')
     expect(s1.unfocusedOpacity).toBe(0.45)
 
-    // Upper clamp and valid SWCA modes persist cleanly.
+    // Upper clamp and valid SWCA mode persist cleanly.
     await storage.updateSettings({ unfocusedBlurMode: 'swca-blur', unfocusedOpacity: 1.5 })
     const s2 = storage.getSettings()
     expect(s2.unfocusedBlurMode).toBe('swca-blur')
     expect(s2.unfocusedOpacity).toBe(1)
 
-    await storage.updateSettings({ unfocusedBlurMode: 'swca-acrylic', unfocusedOpacity: 0.78 })
+    // Legacy 'swca-acrylic' values in settings.json upgrade seamlessly to 'swca-blur'.
+    await fs.writeFile(
+      paths.settingsFile,
+      JSON.stringify({
+        unfocusedBlurMode: 'swca-acrylic',
+        unfocusedOpacity: 0.78
+      }),
+      'utf-8'
+    )
     const reopened = new FloatPadStorage(paths)
     await reopened.init()
-    expect(reopened.getSettings().unfocusedBlurMode).toBe('swca-acrylic')
+    expect(reopened.getSettings().unfocusedBlurMode).toBe('swca-blur')
     expect(reopened.getSettings().unfocusedOpacity).toBe(0.78)
   })
 })
