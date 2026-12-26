@@ -5,11 +5,11 @@
   "license": "MIT",
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "electron-vite dev -- --no-sandbox --user-data-dir=./data/chromium-profile",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "build:win": "electron-vite build && electron-builder --win --dir"
+    "build:win": "electron-vite build && electron-builder --win --dir && node scripts/build-win-launcher.mjs"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

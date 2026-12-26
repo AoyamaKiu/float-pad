@@ -17,5 +17,7 @@ if not exist "%~dp0out\main\index.js" (
   )
 )
 
-start "" /b npx electron .
+set "PROFILE_DIR=%~dp0data\chromium-profile"
+if not exist "%PROFILE_DIR%" mkdir "%PROFILE_DIR%"
+start "" /b npx electron --no-sandbox "--user-data-dir=%PROFILE_DIR%" .
 exit /b 0

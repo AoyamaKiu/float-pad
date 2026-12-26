@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import * as path from 'node:path'
 import { app, globalShortcut, Menu, nativeImage, Tray } from 'electron'
 
 const FALLBACK_TOGGLE_HOTKEY = 'CommandOrControl+Alt+N'
@@ -203,9 +205,22 @@ export class HotkeyTrayManager {
 
   applyLaunchAtStartup(enabled: boolean): void {
     try {
+      const execDir = path.dirname(process.execPath)
+      const launcherPath = path.join(execDir, 'FloatPad.exe')
+      if (process.platform === 'win32' && existsSync(launcherPath)) {
+        app.setLoginItemSettings({
+          openAtLogin: enabled,
+          path: launcherPath
+        })
+        return
+      }
+      const profileDir = path.join(execDir, 'data', 'chromium-profile')
       app.setLoginItemSettings({
         openAtLogin: enabled,
-        path: process.execPath
+        path: process.execPath,
+        ...(process.platform === 'win32'
+          ? { args: ['--no-sandbox', `--user-data-dir=${profileDir}`] }
+          : {})
       })
     } catch {
       // Ignore on unsupported dev environments.
