@@ -5,6 +5,7 @@ import * as path from 'node:path'
 import { unzipSync, zipSync } from 'fflate'
 import { BUILTIN_THEMES, DEFAULT_SETTINGS, DEFAULT_THEME_ID } from '@shared/presets'
 import { extractReferencedMediaIds } from '@shared/text-cleaners'
+import { normalizeWallpaperTransform } from '@shared/wallpaper-style'
 import type {
   AppSettings,
   ClearUnlockedMediaResult,
@@ -269,6 +270,13 @@ function clampNumber(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
+function normalizeThemeProfile(theme: ThemeProfile): ThemeProfile {
+  return {
+    ...structuredClone(theme),
+    wallpaperTransform: normalizeWallpaperTransform(theme.wallpaperTransform)
+  }
+}
+
 function isSafeArchivePath(entryPath: string): boolean {
   if (!entryPath || entryPath.startsWith('/') || entryPath.startsWith('\\')) return false
   if (entryPath.includes('\\') || entryPath.includes(':') || entryPath.includes('\0')) return false
@@ -381,9 +389,15 @@ export class FloatPadStorage {
     this.trash = Array.isArray(rawTrash) ? rawTrash : []
     this.snapshots = Array.isArray(rawSnapshots) ? rawSnapshots : []
     this.media = Array.isArray(rawMedia) ? rawMedia : []
-    this.customThemes = Array.isArray(rawThemes)
-      ? rawThemes.filter((t) => t && !t.builtin).map((t) => ({ ...t, builtin: false }))
-      : []
+    const rawThemeArray = Array.isArray(rawThemes) ? rawThemes : []
+    const hadStaleBuiltinEntries = rawThemeArray.some((t) => Boolean(t && t.builtin))
+    this.customThemes = rawThemeArray
+      .filter((t) => t && !t.builtin)
+      .map((t) => normalizeThemeProfile({ ...t, builtin: false }))
+    if (hadStaleBuiltinEntries) {
+      // Drop stale builtin copies from themes.json so fresh BUILTIN_THEMES always win while preserving user custom themes.
+      await this.writer.writeJson(this.paths.themesFile, this.customThemes)
+    }
     this.settings = mergeSettings(rawSettings)
 
     // Ensure active theme exists; otherwise fall back to default built-in theme.
@@ -924,16 +938,16 @@ export class FloatPadStorage {
   listThemes(): ThemeProfile[] {
     this.assertInitialized()
     return [
-      ...BUILTIN_THEMES.map((t) => structuredClone(t)),
-      ...this.customThemes.map((t) => structuredClone(t))
+      ...BUILTIN_THEMES.map((t) => normalizeThemeProfile(t)),
+      ...this.customThemes.map((t) => normalizeThemeProfile(t))
     ]
   }
 
   getThemeById(themeId: string): ThemeProfile | null {
     const builtin = BUILTIN_THEMES.find((t) => t.id === themeId)
-    if (builtin) return structuredClone(builtin)
+    if (builtin) return normalizeThemeProfile(builtin)
     const custom = this.customThemes.find((t) => t.id === themeId)
-    return custom ? structuredClone(custom) : null
+    return custom ? normalizeThemeProfile(custom) : null
   }
 
   async setActiveTheme(themeId: string): Promise<AppSettings> {
@@ -948,14 +962,14 @@ export class FloatPadStorage {
     this.assertInitialized()
     const isBuiltinId = BUILTIN_THEMES.some((t) => t.id === theme.id)
     const nextId = !theme.id || isBuiltinId ? `custom-${randomUUID().slice(0, 8)}` : theme.id
-    const saved: ThemeProfile = {
+    const saved: ThemeProfile = normalizeThemeProfile({
       ...structuredClone(theme),
       id: nextId,
       builtin: false,
       ...(typeof theme.windowOpacity === 'number' && Number.isFinite(theme.windowOpacity)
         ? { windowOpacity: clampNumber(theme.windowOpacity, 0.45, 1) }
         : { windowOpacity: 1 })
-    }
+    })
 
     const idx = this.customThemes.findIndex((t) => t.id === saved.id)
     if (idx === -1) {
@@ -1128,7 +1142,7 @@ export class FloatPadStorage {
     this.snapshots = Array.isArray(nextSnapshots) ? nextSnapshots : []
     this.media = Array.isArray(nextMedia) ? nextMedia : []
     this.customThemes = Array.isArray(nextThemes)
-      ? nextThemes.filter((t) => t && !t.builtin).map((t) => ({ ...t, builtin: false }))
+      ? nextThemes.filter((t) => t && !t.builtin).map((t) => normalizeThemeProfile({ ...t, builtin: false }))
       : []
     this.settings = nextSettings
     if (!this.getThemeById(this.settings.activeThemeId)) {

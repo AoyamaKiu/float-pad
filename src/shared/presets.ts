@@ -1,4 +1,14 @@
-import type { AppSettings, ThemeProfile } from './types'
+import type { AppSettings, ThemeProfile, WallpaperTransform } from './types'
+
+export const DEFAULT_WALLPAPER_TRANSFORM: WallpaperTransform = {
+  fit: 'cover',
+  anchor: 'center',
+  scale: 1,
+  offsetX: 0,
+  offsetY: 0,
+  edgeMode: 'none',
+  edgeStrength: 0.45
+}
 
 const KIU_QUOTES: string[] = [
   '今天也要记得喝水呀。',
@@ -98,11 +108,20 @@ export const BUILTIN_THEMES: ThemeProfile[] = [
     surfaceColor: '#ffffff',
     textColor: '#1f2937',
     tintColor: '#fbfdff',
-    tintOpacity: 0.54,
+    tintOpacity: 0.34,
     windowOpacity: 1,
-    wallpaperUrl: '',
-    wallpaperOpacity: 0.2,
-    wallpaperBlurPx: 14,
+    wallpaperUrl: 'floatpad://preset/kiu/kiu_banner_day.webp',
+    wallpaperOpacity: 0.46,
+    wallpaperBlurPx: 0,
+    wallpaperTransform: {
+      fit: 'cover',
+      anchor: 'bottom-right',
+      scale: 1,
+      offsetX: 0,
+      offsetY: 0,
+      edgeMode: 'reading-fade',
+      edgeStrength: 0.58
+    },
     sticker: {
       enabled: true,
       headerStickerUrl: 'floatpad://preset/kiu/kiu_peek.webp',
@@ -124,11 +143,20 @@ export const BUILTIN_THEMES: ThemeProfile[] = [
     surfaceColor: '#131926',
     textColor: '#e5e9f0',
     tintColor: '#121826',
-    tintOpacity: 0.66,
+    tintOpacity: 0.42,
     windowOpacity: 1,
-    wallpaperUrl: '',
-    wallpaperOpacity: 0.22,
-    wallpaperBlurPx: 16,
+    wallpaperUrl: 'floatpad://preset/kiu/kiu_banner_night.webp',
+    wallpaperOpacity: 0.52,
+    wallpaperBlurPx: 0,
+    wallpaperTransform: {
+      fit: 'cover',
+      anchor: 'bottom-right',
+      scale: 1,
+      offsetX: 0,
+      offsetY: 0,
+      edgeMode: 'reading-fade',
+      edgeStrength: 0.55
+    },
     sticker: {
       enabled: true,
       headerStickerUrl: 'floatpad://preset/kiu/kiu_peek.webp',

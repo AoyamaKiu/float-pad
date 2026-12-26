@@ -12,6 +12,31 @@ export type GlassMaterial = 'acrylic' | 'mica' | 'none'
 
 export type UnfocusedBlurMode = 'native' | 'swca-blur'
 
+export type WallpaperFit = 'cover' | 'contain' | 'fit-height' | 'fit-width'
+
+export type WallpaperAnchor =
+  | 'top-left'
+  | 'top-center'
+  | 'top-right'
+  | 'center-left'
+  | 'center'
+  | 'center-right'
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'bottom-right'
+
+export type WallpaperEdgeMode = 'none' | 'feather' | 'reading-fade' | 'blur-fill'
+
+export interface WallpaperTransform {
+  fit: WallpaperFit
+  anchor: WallpaperAnchor
+  scale: number        // 0.5 .. 2.0 (default 1)
+  offsetX: number      // -50 .. 50 percentage (default 0)
+  offsetY: number      // -50 .. 50 percentage (default 0)
+  edgeMode: WallpaperEdgeMode
+  edgeStrength: number // 0 .. 1 (default 0.45)
+}
+
 export type ThemeAssetKind = 'wallpaper' | 'header-sticker' | 'ball-avatar' | 'empty-state'
 
 export type ToastLevel = 'info' | 'success' | 'warning' | 'error'
@@ -91,6 +116,7 @@ export interface ThemeProfile {
   wallpaperUrl: string
   wallpaperOpacity: number
   wallpaperBlurPx: number
+  wallpaperTransform?: WallpaperTransform
   sticker: StickerConfig
 }
 

@@ -3,6 +3,7 @@ import { ClipboardCopy, ImagePlus, Loader2 } from 'lucide-react'
 import type { EditorWorkspaceHandle } from '@shared/editor-contract'
 import { countTextStats, stripMarkdownToPlain } from '@shared/text-cleaners'
 import type { MediaItem, TextCleanAction } from '@shared/types'
+import { computeWallpaperRenderStyles } from '@shared/wallpaper-style'
 import { EditorWorkspace } from './editor'
 import { HeaderBar } from './components/HeaderBar'
 import { ImageDrawer } from './components/ImageDrawer'
@@ -68,6 +69,21 @@ export function App(): React.JSX.Element {
     () => resolveActiveTheme({ themes, settings, previewThemeDraft }),
     [themes, settings, previewThemeDraft]
   )
+
+  const wallpaperStyles = useMemo(() => {
+    if (!activeTheme.wallpaperUrl) return null
+    return computeWallpaperRenderStyles({
+      url: activeTheme.wallpaperUrl,
+      opacity: activeTheme.wallpaperOpacity,
+      blurPx: activeTheme.wallpaperBlurPx,
+      transform: activeTheme.wallpaperTransform
+    })
+  }, [
+    activeTheme.wallpaperUrl,
+    activeTheme.wallpaperOpacity,
+    activeTheme.wallpaperBlurPx,
+    activeTheme.wallpaperTransform
+  ])
 
   const activeNote = useMemo(
     () => notes.find((n) => n.id === activeNoteId) ?? notes[0] ?? null,
@@ -303,16 +319,26 @@ export function App(): React.JSX.Element {
       style={rootStyle}
     >
       {/* Layer 1: Custom Wallpaper */}
-      {activeTheme.wallpaperUrl && (
+      {activeTheme.wallpaperUrl && wallpaperStyles && (
         <div className="fp-layer-wallpaper" aria-hidden="true">
-          <div
-            className="fp-layer-wallpaper-img"
-            style={{
-              backgroundImage: `url("${activeTheme.wallpaperUrl}")`,
-              opacity: activeTheme.wallpaperOpacity,
-              filter: `blur(${activeTheme.wallpaperBlurPx}px)`
-            }}
-          />
+          {wallpaperStyles.backdropStyle && (
+            <img
+              className="fp-layer-wallpaper-fill"
+              src={activeTheme.wallpaperUrl}
+              alt=""
+              draggable={false}
+              style={wallpaperStyles.backdropStyle}
+            />
+          )}
+          <div className="fp-layer-wallpaper-stage" style={wallpaperStyles.stageStyle}>
+            <img
+              className="fp-layer-wallpaper-img"
+              src={activeTheme.wallpaperUrl}
+              alt=""
+              draggable={false}
+              style={wallpaperStyles.imageStyle}
+            />
+          </div>
         </div>
       )}
 

@@ -93,15 +93,28 @@ select {
   border-radius: inherit;
 }
 
-.fp-layer-wallpaper-img {
+.fp-layer-wallpaper-fill {
+  position: absolute;
+  pointer-events: none;
+  will-change: opacity;
+  transition: opacity 220ms var(--fp-ease-out);
+}
+
+.fp-layer-wallpaper-stage {
   position: absolute;
   inset: 0;
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
-  transform: scale(1.08);
-  will-change: filter, opacity;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+  will-change: opacity;
   transition: opacity 220ms var(--fp-ease-out);
+}
+
+.fp-layer-wallpaper-img {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  will-change: transform, filter;
 }
 
 /* Layer 2: Contrast Veil */
