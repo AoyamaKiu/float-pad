@@ -1,0 +1,86 @@
+# FloatPad 系统架构与维护指南
+
+本文档面向后续维护者与协作 AI，梳理 FloatPad 的技术栈、多窗口模型、本地协议、存储安全、Windows 光学背景机制及构建打包约束。
+
+## 技术栈总览
+
+| 分层 | 组件与版本 | 用途说明 |
+| :--- | :--- | :--- |
+| 桌面运行时 | `Electron 35.7.5` | 主进程调度、多窗口管理、系统托盘与原生协议 |
+| 界面框架 | `React 19`、`TypeScript 5.8` | 渲染进程组件树与严格类型约束 |
+| 构建与测试 | `electron-vite 3`、`Vite 6`、`Vitest 3` | 多入口打包、热重载与单元测试 |
+| 编辑器核心 | `CodeMirror 6`、`markdown-it` | 源码编辑、语法高亮、按需预览与扩展接口 |
+| 按需渲染 | `KaTeX`、`Mermaid` | 文档含公式或图表时动态导入 |
+| 状态管理 | `Zustand 5` | 主窗口界面状态与持久化同步 |
+| 归档与原生调用 | `fflate`、`koffi 3.5` | ZIP 备份归档、Win32 DWM/SWCA FFI（外部函数接口） |
+
+## 四窗口架构
+
+主进程 `src/main/window-manager.ts` 统一托管四类 `BrowserWindow`，渲染入口位于 `src/renderer/`：
+
+| 窗口标识 | 渲染入口 | 尺寸与形态 | 职责与交互特征 |
+| :--- | :--- | :--- | :--- |
+| `main` | `index.html` | 默认 `780×620`，最小 `360×360` | 主编辑窗，承载两层顶栏、CodeMirror 6、抽屉与设置弹窗 |
+| `ball` | `ball.html` | `104×104`（可见球体 `56×56`） | 透明悬浮球，四周留 `24px` 阴影缓冲，贴边半隐藏并支持悬停滑出 |
+| `pin` | `pin.html` | 动态窗口池，最小 `160×100` | 独立图文贴图对照窗，支持缩放平移、不透明度与鼠标穿透 |
+| `topper` | `topper.html` | 高度 `250px`，下沿重叠 `14px` | 隶属主窗的穿透叠层窗，渲染探头角色贴纸，随主窗同步显隐与移动 |
+
+悬浮球贴边停靠时，窗口露出 `BALL_PEEK_VISIBLE`（`52px`，含 `24px` 阴影缓冲与半个可见球体）。拖拽与点击通过 `5px` 位移阈值区分。
+
+## 自定义协议机制
+
+`src/main/protocol.ts` 在 `app.whenReady()` 之前注册特权协议 `floatpad://`，并在主进程内以 Node.js `Readable` 流式输出本地文件：
+
+- `floatpad://media/<id>`：映射 `data/media/` 下的原始图片文件。
+- `floatpad://thumb/<id>`：映射 `data/thumbs/` 下的缩略图（最大边 `260px`）。
+- `floatpad://preset/<path>`：解析开发环境与打包后的 `resources/presets/` 内置素材。
+- `floatpad://theme-asset/<path>`：读取 `data/theme-assets/` 下的用户自定义壁纸与贴纸。
+
+安全约束如下：
+
+- 仅放行 `media`、`thumb`、`preset`、`theme-asset` 四个宿主名。
+- 对路径分段执行最多 3 轮解码，拒绝反斜杠、空字节、冒号及嵌套编码。
+- 使用 `isPathInsideBase()` 校验规范化路径边界，拦截路径穿越请求。
+
+## 存储安全与媒体去重
+
+`src/main/storage.ts` 维护便携目录结构，默认使用程序同级 `data/`；若设置环境变量 `FLOATPAD_DATA_DIR`，则优先使用指定路径。
+
+- **原子 JSON 写入**：所有索引与配置（`notes.json`、`trash.json`、`snapshots.json`、`media.json`、`themes.json`、`settings.json`）先写临时文件再重试重命名，降低进程异常退出时的损坏风险。
+- **SHA-256 媒体去重**：导入图片前计算字节摘要；哈希已存在时直接复用既有条目并跳过落盘。
+- **正文引用保护**：扫描笔记正文中的 `floatpad://media/<id>` 引用，自动填充 `referencedInNotes`；被引用图片在单删或批量清理时受保护。
+- **内置主题刷新**：读取主题列表时，以 `src/shared/presets.ts` 中的最新定义覆盖 `builtin: true` 项，同时完整保留用户自定义主题（`builtin: false`）。
+- **备份与恢复**：借助 `fflate` 将笔记、快照、设置、自定义主题与媒体文件打包为 ZIP，支持跨机导入还原。
+
+## 光学背景与无闪烁转场
+
+Windows 光学背景逻辑集中在 `src/main/win32-backdrop.ts` 与 `src/main/window-manager.ts`，关键结论经 Windows 11 26H2（Build 26300）实测确认：
+
+- **原生材质路径**：默认模式 `native` 调用 Electron `setBackgroundMaterial` 启用系统 Acrylic 或 Mica 材质，保留原生圆角、阴影与缩放手感。
+- **失焦模糊路径**：模式 `swca-blur` 通过 `koffi` 惰性加载 `user32.dll` 与 `dwmapi.dll`，调用 SWCA（`SetWindowCompositionAttribute`，`WCA_ACCENT_POLICY = 19`）设置 `ACCENT_ENABLE_BLURBEHIND (3)`、`AccentFlags = 0`、`GradientColor = 0`。失焦与拖动期间可维持实时模糊。
+- **SWCA 亚克力禁用原因**：Build 26300 上 `ACCENT_ENABLE_ACRYLICBLURBEHIND (4)` 配合 `AccentFlags = 2` 会出现异常，浅色蒙版褪为纯白、深色蒙版退化为平面灰块。界面仅暴露 `native` 与 `swca-blur` 两种选项。
+- **自动降透明度兜底**：`unfocusedOpacity`（范围 `0.45–1`）在主窗失焦时与 `theme.windowOpacity` 取较小值，兼容原生材质失焦退回纯色时的通透感需求。
+- **零闪烁与定向滑行**：对窗口设置 `DWMWA_TRANSITIONS_FORCEDISABLED (3)` 关闭系统淡入淡出。主窗与悬浮球互切时，按 `COLLAPSE_ANIM_MS`（`130ms`）与 `EXPAND_ANIM_MS`（`140ms`）执行定向位移与透明度插值，并触发悬浮球到达光晕与发射回响动效。
+
+## 原生启动器与打包流程
+
+Windows 免安装目录打包依赖三步流水线（`pnpm run build:win`）：
+
+1. 执行 `electron-vite build` 输出前后端代码至 `out/`。
+2. 执行 `electron-builder --win --dir` 生成 `release/win-unpacked/`。
+3. 执行 `scripts/build-win-launcher.mjs`，将原 Electron 二进制重命名为 `FloatPadCore.exe`，并使用系统内置 `csc.exe` 编译零参数启动器 `FloatPad.exe`。
+
+`FloatPad.exe` 自动注入 `--no-sandbox` 与便携目录 `--user-data-dir=<baseDir>\data\chromium-profile`，双击即可启动，同时透传外部附加参数。
+
+> [!IMPORTANT]
+> `electron-builder.yml` 指定 `electronDist: node_modules/electron/dist`，打包时须保持该目录完整。同时已配置 `asarUnpack` 解包 `koffi` 与 `@koromix` 原生模块，避免运行时 FFI 加载失败。
+
+## 新会话维护核查清单
+
+新开 AI 或人工维护会话前，建议依次确认以下事项：
+
+1. 阅读本文件及 `src/shared/types.ts`、`src/shared/ipc-channels.ts` 掌握共享契约。
+2. 执行 `pnpm run typecheck` 与 `pnpm test` 确认当前基线通过。
+3. 涉及 Windows 视觉或窗口行为改动时，核对 `win32-backdrop.ts` 中的 Build 26300 实测约束注释。
+4. 涉及主题结构调整时，同步更新 `docs/theme-design-guide.md` 与 `tests/wallpaper.test.ts`。
+5. 若本机存在未纳入版本控制的 `docs/private/local-env.md`，按其中记录确认本机路径与环境限制。

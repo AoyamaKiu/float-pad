@@ -2,7 +2,8 @@
   "name": "floatpad",
   "version": "1.0.0",
   "description": "Floating desktop scratchpad, Markdown editor, and clipboard pinboard",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "青山奇宇 (AoyamaKiu)",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev -- --no-sandbox --user-data-dir=./data/chromium-profile",
