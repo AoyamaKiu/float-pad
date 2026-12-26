@@ -85,6 +85,7 @@ export interface ThemeProfile {
   textColor: string
   tintColor: string
   tintOpacity: number
+  windowOpacity?: number
   wallpaperUrl: string
   wallpaperOpacity: number
   wallpaperBlurPx: number

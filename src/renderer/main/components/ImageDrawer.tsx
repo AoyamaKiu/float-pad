@@ -11,7 +11,8 @@ import {
   Pin,
   ShieldCheck,
   Trash2,
-  Unlock
+  Unlock,
+  ZoomIn
 } from 'lucide-react'
 import type { MediaItem, ThemeProfile } from '@shared/types'
 
@@ -223,14 +224,14 @@ export function ImageDrawer(props: ImageDrawerProps): React.JSX.Element {
                     </span>
                   </div>
 
-                  <div
-                    className="fp-media-overlay"
-                    onClick={(e) => e.stopPropagation()}
-                  >
+                  <div className="fp-media-overlay">
                     <button
                       type="button"
                       className="fp-media-insert-btn"
-                      onClick={() => props.onInsertMedia(img)}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        props.onInsertMedia(img)
+                      }}
                       title="在编辑器光标处插入图片引用"
                     >
                       <CornerUpLeft size={12} />
@@ -241,8 +242,22 @@ export function ImageDrawer(props: ImageDrawerProps): React.JSX.Element {
                       <button
                         type="button"
                         className="fp-media-tool-btn"
+                        title="放大预览"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          props.onOpenLightbox(img.id)
+                        }}
+                      >
+                        <ZoomIn size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className="fp-media-tool-btn"
                         title="复制图片回系统剪贴板"
-                        onClick={() => props.onCopyImage(img.id)}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          props.onCopyImage(img.id)
+                        }}
                       >
                         <Copy size={11} />
                       </button>
@@ -250,7 +265,10 @@ export function ImageDrawer(props: ImageDrawerProps): React.JSX.Element {
                         type="button"
                         className="fp-media-tool-btn"
                         title="钉出为独立挂看窗"
-                        onClick={() => props.onPinImage(img.id)}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          props.onPinImage(img.id)
+                        }}
                       >
                         <Pin size={11} />
                       </button>
@@ -258,7 +276,10 @@ export function ImageDrawer(props: ImageDrawerProps): React.JSX.Element {
                         type="button"
                         className={`fp-media-tool-btn ${img.locked ? 'is-locked' : ''}`}
                         title={img.locked ? '解除锁定' : '锁定保护（不被清空）'}
-                        onClick={() => props.onToggleLock(img.id)}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          props.onToggleLock(img.id)
+                        }}
                       >
                         {img.locked ? <Lock size={11} /> : <Unlock size={11} />}
                       </button>
@@ -266,7 +287,10 @@ export function ImageDrawer(props: ImageDrawerProps): React.JSX.Element {
                         type="button"
                         className="fp-media-tool-btn is-danger"
                         title={refCount > 0 ? '正被便签引用，点击确认删除' : '删除图片'}
-                        onClick={() => void handleRequestDelete(img)}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void handleRequestDelete(img)
+                        }}
                       >
                         <Trash2 size={11} />
                       </button>

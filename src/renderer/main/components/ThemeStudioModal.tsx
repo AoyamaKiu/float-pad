@@ -20,7 +20,7 @@ export interface ThemeStudioModalProps {
   onClose: () => void
   onSelectTheme: (themeId: string) => void
   onPreviewDraft: (draft: ThemeProfile | null) => void
-  onSaveTheme: (theme: ThemeProfile) => Promise<ThemeProfile | null>
+  onSaveTheme: (theme: ThemeProfile, toastMessage?: string) => Promise<ThemeProfile | null>
   onDeleteTheme: (themeId: string) => Promise<void>
   onPickAsset: (kind: ThemeAssetKind) => Promise<string | null>
   onExportTheme: (themeId: string) => Promise<void>
@@ -87,6 +87,7 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const sourceThemeNameRef = useRef<string>(initialTheme.name)
 
   // Ensure draft preview clears cleanly only on unmount (not on every prop identity change)
   const previewRef = useRef(onPreviewDraft)
@@ -126,6 +127,7 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
   }
 
   const handleSelectGalleryTheme = (theme: ThemeProfile): void => {
+    sourceThemeNameRef.current = theme.name
     setDraft(cloneTheme(theme))
     setQuotesText(theme.sticker.quotes.join('\n'))
     setDirty(false)
@@ -149,11 +151,34 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
   }
 
   const handleSaveUpdate = async (): Promise<void> => {
-    if (draft.builtin) return
     setSaving(true)
+    if (draft.builtin) {
+      const trimmedName = draft.name.trim()
+      const sourceName = sourceThemeNameRef.current
+      const nameEdited = trimmedName.length > 0 && trimmedName !== sourceName
+      const nextName = nameEdited ? trimmedName : `${sourceName} · 自定义`
+      const payload = buildSanitizedDraft({
+        id: `custom-${Date.now()}`,
+        name: nextName,
+        builtin: false
+      })
+      const saved = await props.onSaveTheme(
+        payload,
+        `已基于内置预设保存为自定义主题「${nextName}」并切换`
+      )
+      setSaving(false)
+      if (saved) {
+        sourceThemeNameRef.current = saved.name
+        setDraft(cloneTheme(saved))
+        setDirty(false)
+        props.onSelectTheme(saved.id)
+      }
+      return
+    }
     const saved = await props.onSaveTheme(buildSanitizedDraft())
     setSaving(false)
     if (saved) {
+      sourceThemeNameRef.current = saved.name
       setDraft(cloneTheme(saved))
       setDirty(false)
       props.onSelectTheme(saved.id)
@@ -172,6 +197,7 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
     const saved = await props.onSaveTheme(payload)
     setSaving(false)
     if (saved) {
+      sourceThemeNameRef.current = saved.name
       setDraft(cloneTheme(saved))
       setDirty(false)
       props.onSelectTheme(saved.id)
@@ -212,6 +238,7 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
   const handleImportJson = async (): Promise<void> => {
     const imported = await props.onImportTheme()
     if (imported) {
+      sourceThemeNameRef.current = imported.name
       setDraft(cloneTheme(imported))
       setQuotesText(imported.sticker.quotes.join('\n'))
       setDirty(false)
@@ -219,6 +246,7 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
   }
 
   const tintPercent = Math.round(draft.tintOpacity * 100)
+  const windowOpacityPercent = Math.round((draft.windowOpacity ?? 1) * 100)
   const wallpaperPercent = Math.round(draft.wallpaperOpacity * 100)
 
   return (
@@ -336,7 +364,7 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
                 <span>光学毛玻璃与色彩混合</span>
               </div>
               {draft.builtin && (
-                <span className="fp-section-desc">内置预设可直接预览，点底部「另存为新主题」持久保存</span>
+                <span className="fp-section-desc">修改后点「保存修改」会自动另存为自定义主题并切换，原内置预设保持不变</span>
               )}
             </div>
 
@@ -348,7 +376,6 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
                 type="text"
                 className="fp-input"
                 value={draft.name}
-                disabled={draft.builtin}
                 onChange={(e) => patchDraft({ name: e.target.value })}
                 placeholder="输入主题名称"
               />
@@ -418,20 +445,38 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
               />
             </div>
 
-            <div className="fp-field">
-              <div className="fp-field-label">
-                <span>阅读遮罩浓度</span>
-                <span className="fp-field-value">{tintPercent}%</span>
+            <div className="fp-field-grid">
+              <div className="fp-field">
+                <div className="fp-field-label">
+                  <span>毛玻璃遮罩浓度</span>
+                  <span className="fp-field-value">{tintPercent}%</span>
+                </div>
+                <input
+                  type="range"
+                  className="fp-range"
+                  min={15}
+                  max={95}
+                  step={1}
+                  value={tintPercent}
+                  onChange={(e) => patchDraft({ tintOpacity: Number(e.target.value) / 100 })}
+                />
               </div>
-              <input
-                type="range"
-                className="fp-range"
-                min={35}
-                max={96}
-                step={1}
-                value={tintPercent}
-                onChange={(e) => patchDraft({ tintOpacity: Number(e.target.value) / 100 })}
-              />
+
+              <div className="fp-field">
+                <div className="fp-field-label">
+                  <span>窗口整体透明度</span>
+                  <span className="fp-field-value">{windowOpacityPercent}%</span>
+                </div>
+                <input
+                  type="range"
+                  className="fp-range"
+                  min={45}
+                  max={100}
+                  step={1}
+                  value={windowOpacityPercent}
+                  onChange={(e) => patchDraft({ windowOpacity: Number(e.target.value) / 100 })}
+                />
+              </div>
             </div>
           </div>
 
@@ -734,8 +779,12 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
             <button
               type="button"
               className="fp-btn is-sm is-primary"
-              disabled={draft.builtin || saving || !dirty}
-              title={draft.builtin ? '内置主题不可直接覆盖，请点击「另存为新主题」' : '保存对当前自定义主题的修改'}
+              disabled={saving || !dirty}
+              title={
+                draft.builtin
+                  ? '自动克隆为新自定义主题并切换（原内置预设保持不变）'
+                  : '保存对当前自定义主题的修改'
+              }
               onClick={() => void handleSaveUpdate()}
             >
               <Save size={12} />

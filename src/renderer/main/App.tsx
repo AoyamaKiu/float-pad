@@ -508,7 +508,7 @@ export function App(): React.JSX.Element {
             onClose={handleCloseThemeStudio}
             onSelectTheme={(id) => void store.getState().setActiveTheme(id)}
             onPreviewDraft={handlePreviewThemeDraft}
-            onSaveTheme={(theme) => store.getState().saveTheme(theme)}
+            onSaveTheme={(theme, toastMessage) => store.getState().saveTheme(theme, toastMessage)}
             onDeleteTheme={(id) => store.getState().deleteTheme(id)}
             onPickAsset={(kind) => store.getState().pickThemeAsset(kind)}
             onExportTheme={(id) => store.getState().exportThemeJson(id)}

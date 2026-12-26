@@ -16,12 +16,12 @@
 
   --fp-accent: #2563eb;
   --fp-accent-rgb: 37, 99, 235;
-  --fp-surface: #f8fafc;
-  --fp-surface-rgb: 248, 250, 252;
+  --fp-surface: #ffffff;
+  --fp-surface-rgb: 255, 255, 255;
   --fp-text: #0f172a;
   --fp-text-rgb: 15, 23, 42;
-  --fp-tint: #eef4ff;
-  --fp-tint-opacity: 0.72;
+  --fp-tint: #f8fbff;
+  --fp-tint-opacity: 0.52;
 
   --fp-danger: #e11d48;
   --fp-danger-rgb: 225, 29, 72;
@@ -37,11 +37,11 @@
   --fp-text-muted: rgba(var(--fp-text-rgb), 0.64);
   --fp-text-subtle: rgba(var(--fp-text-rgb), 0.44);
 
-  --fp-chrome-bg: rgba(var(--fp-surface-rgb), 0.56);
-  --fp-glass-bg: rgba(var(--fp-surface-rgb), 0.62);
-  --fp-glass-bg-strong: rgba(var(--fp-surface-rgb), 0.86);
+  --fp-chrome-bg: rgba(255, 255, 255, 0.42);
+  --fp-glass-bg: rgba(255, 255, 255, 0.52);
+  --fp-glass-bg-strong: rgba(255, 255, 255, 0.84);
   --fp-glass-bg-hover: rgba(var(--fp-text-rgb), 0.055);
-  --fp-glass-bg-active: rgba(var(--fp-surface-rgb), 0.92);
+  --fp-glass-bg-active: rgba(255, 255, 255, 0.9);
 
   --fp-border: rgba(var(--fp-text-rgb), 0.1);
   --fp-border-strong: rgba(var(--fp-text-rgb), 0.16);

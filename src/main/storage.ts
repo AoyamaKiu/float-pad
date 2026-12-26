@@ -933,7 +933,10 @@ export class FloatPadStorage {
     const saved: ThemeProfile = {
       ...structuredClone(theme),
       id: nextId,
-      builtin: false
+      builtin: false,
+      ...(typeof theme.windowOpacity === 'number' && Number.isFinite(theme.windowOpacity)
+        ? { windowOpacity: clampNumber(theme.windowOpacity, 0.45, 1) }
+        : { windowOpacity: 1 })
     }
 
     const idx = this.customThemes.findIndex((t) => t.id === saved.id)

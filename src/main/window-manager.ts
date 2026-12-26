@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, screen, shell } from 'electron'
+import { BrowserWindow, Menu, nativeTheme, screen, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import { IPC_CHANNELS } from '@shared/ipc-channels'
@@ -36,16 +36,57 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
-function applyGlassMaterial(win: BrowserWindow, material: GlassMaterial): void {
+const appliedMaterialByWin = new WeakMap<BrowserWindow, GlassMaterial>()
+const appliedOpacityByWin = new WeakMap<BrowserWindow, number>()
+
+function applyGlassMaterial(win: BrowserWindow, material: GlassMaterial, force = false): void {
   if (process.platform !== 'win32') return
+  if (!force && appliedMaterialByWin.get(win) === material) return
   const candidate = win as BrowserWindow & {
     setBackgroundMaterial?: (m: 'auto' | 'none' | 'mica' | 'acrylic' | 'tabbed') => void
   }
   if (typeof candidate.setBackgroundMaterial !== 'function') return
   try {
     candidate.setBackgroundMaterial(material)
+    appliedMaterialByWin.set(win, material)
   } catch {
     // Windows 10 or unsupported GPU/DWM compositors safely fall back to translucent tint.
+  }
+}
+
+function applyWindowThemeAppearance(
+  win: BrowserWindow,
+  theme: ThemeProfile | null,
+  force = false
+): void {
+  const material: GlassMaterial = theme?.glassMaterial ?? 'acrylic'
+  const colorScheme = theme?.colorScheme ?? 'light'
+  const windowOpacity = clamp(
+    typeof theme?.windowOpacity === 'number' && Number.isFinite(theme.windowOpacity)
+      ? theme.windowOpacity
+      : 1,
+    0.45,
+    1
+  )
+
+  try {
+    if (force || nativeTheme.themeSource !== colorScheme) {
+      nativeTheme.themeSource = colorScheme
+    }
+  } catch {
+    // Ignore on platforms/environments where themeSource is unavailable.
+  }
+
+  applyGlassMaterial(win, material, force)
+
+  try {
+    const prevOpacity = appliedOpacityByWin.get(win)
+    if (force || prevOpacity === undefined || Math.abs(prevOpacity - windowOpacity) > 0.001) {
+      win.setOpacity(windowOpacity)
+      appliedOpacityByWin.set(win, windowOpacity)
+    }
+  } catch {
+    // Ignore if platform does not support window opacity.
   }
 }
 
@@ -165,12 +206,16 @@ export class WindowManager {
   syncGlassMaterialFromActiveTheme(): void {
     const win = this.getMainWindow()
     if (!win) return
-    applyGlassMaterial(win, this.getActiveThemeGlassMaterial())
+    applyWindowThemeAppearance(win, this.getEffectiveTheme())
     this.syncTopperWindow()
   }
 
   setPreviewThemeDraft(theme: ThemeProfile | null): void {
     this.previewThemeDraft = theme
+    const win = this.getMainWindow()
+    if (win) {
+      applyWindowThemeAppearance(win, this.getEffectiveTheme())
+    }
     this.syncTopperWindow()
     const topper = this.getTopperWindow()
     if (topper && !topper.webContents.isDestroyed()) {
@@ -205,12 +250,29 @@ export class WindowManager {
 
     const settings = this.storage.getSettings()
     const bounds = this.clampMainBounds(settings.mainBounds)
+    const effectiveTheme = this.getEffectiveTheme()
+    const initialMaterial = effectiveTheme?.glassMaterial ?? 'acrylic'
+
+    try {
+      nativeTheme.themeSource = effectiveTheme?.colorScheme ?? 'light'
+    } catch {
+      // Ignore on unsupported environments.
+    }
 
     const win = new BrowserWindow({
       ...bounds,
       minWidth: 420,
       minHeight: 360,
-      frame: false,
+      // On Windows 11, titleBarStyle: 'hidden' (without titleBarOverlay) keeps native DWM
+      // rounded corners, shadow, edge resize, and live Acrylic/Mica blur with NO titlebar buttons.
+      ...(process.platform === 'win32'
+        ? {
+            titleBarStyle: 'hidden' as const,
+            backgroundMaterial: initialMaterial
+          }
+        : {
+            frame: false
+          }),
       transparent: false,
       backgroundColor: '#00000000',
       show: false,
@@ -224,11 +286,12 @@ export class WindowManager {
       }
     })
 
-    applyGlassMaterial(win, this.getActiveThemeGlassMaterial())
+    applyWindowThemeAppearance(win, effectiveTheme, true)
     attachSafeNavigationGuards(win)
 
     win.once('ready-to-show', () => {
       if (!win.isDestroyed()) {
+        applyWindowThemeAppearance(win, this.getEffectiveTheme(), true)
         win.show()
         this.syncTopperWindow()
       }

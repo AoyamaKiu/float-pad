@@ -148,7 +148,7 @@ export interface FloatPadStoreState {
 
   // Themes
   setActiveTheme: (themeId: string) => Promise<void>
-  saveTheme: (theme: ThemeProfile) => Promise<ThemeProfile | null>
+  saveTheme: (theme: ThemeProfile, toastMessage?: string) => Promise<ThemeProfile | null>
   deleteTheme: (themeId: string) => Promise<void>
   pickThemeAsset: (kind: ThemeAssetKind) => Promise<string | null>
   exportThemeJson: (themeId: string) => Promise<void>
@@ -894,7 +894,7 @@ export const useFloatPadStore = create<FloatPadStoreState>((set, get) => {
       }
     },
 
-    async saveTheme(theme: ThemeProfile): Promise<ThemeProfile | null> {
+    async saveTheme(theme: ThemeProfile, toastMessage?: string): Promise<ThemeProfile | null> {
       if (!hasElectronApi()) {
         set((state) => {
           const exists = state.themes.some((t) => t.id === theme.id)
@@ -902,7 +902,7 @@ export const useFloatPadStore = create<FloatPadStoreState>((set, get) => {
             themes: exists ? state.themes.map((t) => (t.id === theme.id ? theme : t)) : [...state.themes, theme]
           }
         })
-        get().pushToast(`已保存主题「${theme.name}」`, 'success')
+        get().pushToast(toastMessage ?? `已保存主题「${theme.name}」`, 'success')
         return theme
       }
       try {
@@ -913,7 +913,7 @@ export const useFloatPadStore = create<FloatPadStoreState>((set, get) => {
             themes: exists ? state.themes.map((t) => (t.id === saved.id ? saved : t)) : [...state.themes, saved]
           }
         })
-        get().pushToast(`已保存主题「${saved.name}」`, 'success')
+        get().pushToast(toastMessage ?? `已保存主题「${saved.name}」`, 'success')
         return saved
       } catch (err) {
         get().pushToast(`保存主题失败：${err instanceof Error ? err.message : String(err)}`, 'error')
