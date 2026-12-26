@@ -12,11 +12,21 @@ import {
   Upload,
   X
 } from 'lucide-react'
-import type { ColorScheme, GlassMaterial, ThemeAssetKind, ThemeProfile } from '@shared/types'
+import type {
+  AppSettings,
+  ColorScheme,
+  GlassMaterial,
+  ThemeAssetKind,
+  ThemeProfile,
+  UnfocusedBlurMode
+} from '@shared/types'
 
 export interface ThemeStudioModalProps {
   themes: ThemeProfile[]
   activeThemeId: string
+  unfocusedBlurMode: UnfocusedBlurMode
+  unfocusedOpacity: number
+  onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>
   onClose: () => void
   onSelectTheme: (themeId: string) => void
   onPreviewDraft: (draft: ThemeProfile | null) => void
@@ -46,6 +56,12 @@ const GLASS_OPTIONS: Array<{ value: GlassMaterial; label: string; desc: string }
 const COLOR_SCHEMES: Array<{ value: ColorScheme; label: string }> = [
   { value: 'light', label: '浅色' },
   { value: 'dark', label: '深色' }
+]
+
+const UNFOCUSED_BLUR_OPTIONS: Array<{ value: UnfocusedBlurMode; label: string; desc: string }> = [
+  { value: 'native', label: '原生稳定', desc: '保留 Win11 原生材质，失焦会退回纯色，最稳定（默认）' },
+  { value: 'swca-blur', label: '轻量常驻', desc: '使用 BLURBEHIND 常驻模糊，失焦仍保持磨砂（实验性）' },
+  { value: 'swca-acrylic', label: '亚克力常驻', desc: '使用 ACRYLIC 常驻磨砂，拖拽时自动降级防卡顿（实验性）' }
 ]
 
 interface ColorFieldProps {
@@ -248,6 +264,10 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
   const tintPercent = Math.round(draft.tintOpacity * 100)
   const windowOpacityPercent = Math.round((draft.windowOpacity ?? 1) * 100)
   const wallpaperPercent = Math.round(draft.wallpaperOpacity * 100)
+  const unfocusedBlurMode: UnfocusedBlurMode = props.unfocusedBlurMode ?? 'native'
+  const unfocusedOpacityPercent = Math.round(
+    Math.min(1, Math.max(0.45, props.unfocusedOpacity ?? 1)) * 100
+  )
 
   return (
     <div className="fp-modal-backdrop" onClick={props.onClose}>
@@ -476,6 +496,69 @@ export function ThemeStudioModal(props: ThemeStudioModalProps): React.JSX.Elemen
                   value={windowOpacityPercent}
                   onChange={(e) => patchDraft({ windowOpacity: Number(e.target.value) / 100 })}
                 />
+              </div>
+            </div>
+
+            <div className="fp-subsection">
+              <div className="fp-subsection-head">
+                <span className="fp-subsection-title">失焦挂看表现</span>
+                <span className="fp-count-pill">全局设置 · 即时生效</span>
+              </div>
+
+              <div className="fp-field-grid fp-unfocused-grid">
+                <div className="fp-field">
+                  <div className="fp-field-label">
+                    <span>失焦保持毛玻璃（实验性）</span>
+                  </div>
+                  <div className="fp-segmented fp-seg-block" role="radiogroup" aria-label="失焦保持毛玻璃模式">
+                    {UNFOCUSED_BLUR_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={unfocusedBlurMode === opt.value}
+                        className={`fp-seg-btn ${unfocusedBlurMode === opt.value ? 'is-active' : ''}`}
+                        title={opt.desc}
+                        onClick={() => void props.onUpdateSettings({ unfocusedBlurMode: opt.value })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="fp-field-hint">
+                    Win11 原生材质失焦会退回纯色，开启常驻模糊可在挂看时维持半透磨砂（实验性，切换时可能短暂重建窗口，可随时切回原生稳定）。
+                  </div>
+                </div>
+
+                <div className="fp-field">
+                  <div className="fp-field-label">
+                    <span>失焦自动半透</span>
+                    <span className="fp-field-value">
+                      {unfocusedOpacityPercent >= 100
+                        ? '关闭 / 与聚焦一致'
+                        : `${unfocusedOpacityPercent}%`}
+                    </span>
+                  </div>
+                  <div className="fp-range-wrap">
+                    <input
+                      type="range"
+                      className="fp-range"
+                      min={45}
+                      max={100}
+                      step={1}
+                      value={unfocusedOpacityPercent}
+                      title="主窗口失焦挂看时自动降低整体不透明度，聚焦立即恢复，零掉帧风险，可单独使用或与常驻模糊叠加"
+                      onChange={(e) =>
+                        void props.onUpdateSettings({
+                          unfocusedOpacity: Number(e.target.value) / 100
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="fp-field-hint">
+                    主窗口失焦挂看时自动降低整体不透明度，聚焦立即恢复，零掉帧风险，可单独使用或与常驻模糊叠加。
+                  </div>
+                </div>
               </div>
             </div>
           </div>

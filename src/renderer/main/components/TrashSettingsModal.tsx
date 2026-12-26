@@ -16,7 +16,8 @@ import type {
   AppSettings,
   NoteItem,
   NoteSnapshot,
-  TrashedNoteItem
+  TrashedNoteItem,
+  UnfocusedBlurMode
 } from '@shared/types'
 import type { SettingsModalTab } from '../store'
 
@@ -79,6 +80,12 @@ function snippetOf(content: string): string {
   return clean.length > 72 ? `${clean.slice(0, 72)}…` : clean
 }
 
+const UNFOCUSED_BLUR_OPTIONS: Array<{ value: UnfocusedBlurMode; label: string; desc: string }> = [
+  { value: 'native', label: '原生稳定', desc: '保留 Win11 原生材质，失焦会退回纯色，最稳定（默认）' },
+  { value: 'swca-blur', label: '轻量常驻', desc: '使用 BLURBEHIND 常驻模糊，失焦仍保持磨砂（实验性）' },
+  { value: 'swca-acrylic', label: '亚克力常驻', desc: '使用 ACRYLIC 常驻磨砂，拖拽时自动降级防卡顿（实验性）' }
+]
+
 export function TrashSettingsModal(props: TrashSettingsModalProps): React.JSX.Element {
   const {
     tab,
@@ -138,6 +145,10 @@ export function TrashSettingsModal(props: TrashSettingsModalProps): React.JSX.El
   }, [recordingField, props])
 
   const snapshots = snapshotNoteId ? (snapshotsByNoteId[snapshotNoteId] ?? []) : []
+  const unfocusedBlurMode: UnfocusedBlurMode = settings.unfocusedBlurMode ?? 'native'
+  const unfocusedOpacityPercent = Math.round(
+    Math.min(1, Math.max(0.45, settings.unfocusedOpacity ?? 1)) * 100
+  )
 
   const handleEmptyTrash = async (): Promise<void> => {
     if (!confirmEmptyTrash) {
@@ -475,6 +486,64 @@ export function TrashSettingsModal(props: TrashSettingsModalProps): React.JSX.El
                   >
                     <span className="fp-switch-thumb" />
                   </button>
+                </div>
+
+                <div className="fp-setting-row is-wrap-narrow">
+                  <div className="fp-setting-info">
+                    <div className="fp-setting-label">失焦保持毛玻璃（实验性）</div>
+                    <div className="fp-setting-hint">
+                      Win11 原生材质失焦会退回纯色，开启常驻模糊可在挂看时维持磨砂（切换时可能短暂重建窗口）
+                    </div>
+                  </div>
+                  <div
+                    className="fp-segmented fp-seg-setting"
+                    role="radiogroup"
+                    aria-label="失焦保持毛玻璃模式"
+                  >
+                    {UNFOCUSED_BLUR_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={unfocusedBlurMode === opt.value}
+                        className={`fp-seg-btn ${unfocusedBlurMode === opt.value ? 'is-active' : ''}`}
+                        title={opt.desc}
+                        onClick={() =>
+                          void props.onUpdateSettings({ unfocusedBlurMode: opt.value })
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="fp-setting-row is-wrap-narrow">
+                  <div className="fp-setting-info">
+                    <div className="fp-setting-label">失焦自动半透</div>
+                    <div className="fp-setting-hint">
+                      主窗口失焦挂看时自动降低整体不透明度，聚焦立即恢复，零掉帧风险，可单独使用或与常驻模糊叠加
+                    </div>
+                  </div>
+                  <div className="fp-setting-range-group">
+                    <input
+                      type="range"
+                      className="fp-range"
+                      min={45}
+                      max={100}
+                      step={1}
+                      value={unfocusedOpacityPercent}
+                      title="主窗口失焦挂看时自动降低整体不透明度，聚焦立即恢复，零掉帧风险，可单独使用或与常驻模糊叠加"
+                      onChange={(e) =>
+                        void props.onUpdateSettings({
+                          unfocusedOpacity: Number(e.target.value) / 100
+                        })
+                      }
+                    />
+                    <span className="fp-field-value fp-setting-opacity-val">
+                      {unfocusedOpacityPercent >= 100 ? '关闭' : `${unfocusedOpacityPercent}%`}
+                    </span>
+                  </div>
                 </div>
               </div>
             </>

@@ -511,6 +511,9 @@ export function App(): React.JSX.Element {
           <ThemeStudioModal
             themes={themes}
             activeThemeId={settings.activeThemeId}
+            unfocusedBlurMode={settings.unfocusedBlurMode}
+            unfocusedOpacity={settings.unfocusedOpacity}
+            onUpdateSettings={(patch) => store.getState().updateSettings(patch)}
             onClose={handleCloseThemeStudio}
             onSelectTheme={(id) => void store.getState().setActiveTheme(id)}
             onPreviewDraft={handlePreviewThemeDraft}
